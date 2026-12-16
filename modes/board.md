@@ -1,7 +1,7 @@
 # Mode: Board
 
-Use this mode when the user asks to **find** roles rather than evaluate one already selected:
-"what's new", "find nearby roles", "find me internships", "work the board".
+Use this mode when the user asks to **find** roles rather than evaluate one he already has:
+"what's new", "anything in NJ", "find me internships", "work the board".
 
 The board is the discovery half of this workspace. `modes/evaluate.md` and `modes/resume.md` are the
 tailoring half. This mode connects them: it picks a job and hands it over in the exact shape those
@@ -18,20 +18,24 @@ preference (5%), and application friction (5%).
 
 | Tier | Meaning |
 |---|---|
-| 0 | Configured primary area |
-| 1 | Configured secondary area |
+| 0 | New Jersey |
+| 1 | New York |
 | 2 | Remote (US) |
-| 3 | Rest of US, ordered by great-circle miles from home |
+| 3 | Rest of US, ordered by great-circle miles from campus |
 | 4 | International |
 
-Wellfound is **known blocked**, not missing. `jobboard status` prints why. Never report the board as
-complete coverage of Wellfound. swelist is deliberately omitted because its internship CLI reads
+Wellfound is read from its cached public role pages (daily), which show at most three listings per
+company, so never report the board as complete coverage of Wellfound. swelist is deliberately omitted because its internship CLI reads
 an older Simplify repository that this board already consumes directly from current-cycle repos.
 
 Direct career-page monitors are learned from first-party links already observed on U.S. postings
 (location tiers 0-3). They query each employer's own ATS on future refreshes, so an aggregator only
 has to reveal a company once. International-only board sightings are not enrolled. All direct ATS
-feeds, including the larger Workday and SmartRecruiters sweep, run hourly.
+feeds, including the larger Workday and SmartRecruiters sweep, run hourly. Workday requests share one
+paced budget; if Workday keeps answering 429 the rest of its boards are skipped for that run and
+the source note says "skipped (workday throttled)".
+
+Handshake is on demand only: follow `modes/handshake.md`.
 
 ## The Loop
 
@@ -68,7 +72,7 @@ generate resumes. Evaluation and resume work requires the user's explicit reques
    `python scripts/jobops.py check-resume <file.tex>` must pass.
 5. Attach outputs with `jobboard artifacts <key> ...`; this makes report/resume buttons appear.
 6. Move the job to `READY_TO_APPLY` and add it to `data/applications.md` per `modes/tracker.md`.
-7. Tell the user the resume is ready and provide the apply URL. **Do not submit.**
+7. Tell the user the resume is ready and give him the apply URL. **Do not submit.**
 
 ## Rules
 
@@ -77,8 +81,8 @@ generate resumes. Evaluation and resume work requires the user's explicit reques
 - **Do not evaluate from a title.** Fetch the description first. Titles like "Technology Intern"
   carry no information about the actual work.
 - **Respect the sponsorship flag.** A row carrying `U.S. Citizenship is Required` or
-  `Does Not Offer Sponsorship` must be raised with the user before any resume work when
-  `config/profile.yml` records work authorization as `unknown`.
+  `Does Not Offer Sponsorship` must be raised with the user before any resume work, because
+  `config/profile.yml` still records his work authorization as `unknown`.
 - **Never auto-submit.** The board ends at a tailored resume and a URL. The user clicks apply.
 - **Stale is worse than empty.** If `jobboard status` shows a source last ran days ago, refresh
   before reporting what is available.
@@ -89,12 +93,11 @@ generate resumes. Evaluation and resume work requires the user's explicit reques
 
 `jobboard notify` sends a macOS notification for new postings at tier 3 or better and marks them
 announced so they are not repeated. The launchd job in
-The generic launchd templates in `scripts/com.user.codex-job-ops.*.plist` run refresh, description,
-notifications, and the local server. Install them
+`scripts/com.user.codex-job-ops.jobboard.plist` runs refresh + describe + notify daily. Install it
 with `bash scripts/install-jobboard-schedule.sh`.
 
-## Reporting To The User
+## Reporting To the user
 
-Lead with the configured primary and secondary areas, then remote. Give counts, not a wall of rows.
-Name blocked sources when asked about coverage. When something genuinely good is close by, say so
-plainly and provide the key so the user can act on it in one command.
+Lead with New Jersey and New York, then remote. Give counts, not a wall of rows. Name the blocked
+sources if he asks about coverage. When something genuinely good is close by, say so plainly and
+give him the key so he can act on it in one command.

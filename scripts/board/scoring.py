@@ -61,10 +61,18 @@ def freshness_score(date_posted: int | None, first_seen: int, now: int | None = 
 
 
 def location_score(tier: int, distance_mi: float | None, place: str) -> int:
+    state = ""
+    hit = re.search(r",\s*([A-Z]{2})(?:\b|$)", place or "")
+    if hit:
+        state = hit.group(1)
     if tier == 0:
         return 100
     if tier == 1:
-        return 90
+        return 96 if (distance_mi or 999) <= 65 else 88
+    if state in {"PA", "CT", "DE"}:
+        return 86
+    if state in {"DC", "MD", "MA", "RI", "VA"}:
+        return 78
     if tier == 2:
         return 74
     if tier == 3:

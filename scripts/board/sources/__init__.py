@@ -22,18 +22,28 @@ class SourceResult:
     successful_boards: set[tuple[str, str]] = field(default_factory=set)
 
 
-from . import ats, linkedin, simplify, vansh, blocked, yc  # noqa: E402
+from . import ats, jobspy_source, linkedin, simplify, speedyapply, vansh, blocked, f500, handshake, wellfound, weworkremotely, yc  # noqa: E402
 
 REGISTRY = {
     "simplify": simplify.fetch,
     "vansh": vansh.fetch,
+    "speedyapply": speedyapply.fetch,
+    "simplify_newgrad": simplify.fetch_new_grad,
+    "vansh_newgrad": vansh.fetch_new_grad,
     "linkedin": linkedin.fetch,
     "ats": ats.fetch,
     "career_pages": ats.fetch_career_pages,
-    "wellfound": blocked.wellfound,
+    "f500": f500.fetch,
+    "wellfound": wellfound.fetch,
     "yc": yc.fetch,
+    "weworkremotely": weworkremotely.fetch,
+    # On demand only: reads data/handshake.json written from the user's Chrome (modes/handshake.md).
+    "handshake": handshake.fetch,
+    # Optional: needs its own Python 3.10+ venv (see sources/jobspy_source.py). Run daily, not hourly.
+    "jobspy": jobspy_source.fetch,
 }
 
-DEFAULT_SOURCES = ["ats", "career_pages", "simplify", "vansh", "linkedin", "yc"]
+# simplify_newgrad / vansh_newgrad stay registered but off while new grad is paused.
+DEFAULT_SOURCES = ["ats", "career_pages", "f500", "simplify", "vansh", "speedyapply", "linkedin", "yc", "weworkremotely", "wellfound"]
 
 __all__ = ["SourceResult", "REGISTRY", "DEFAULT_SOURCES", "Job"]
