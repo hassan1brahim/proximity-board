@@ -23,9 +23,14 @@ def card(n: int, title: str = "Software Engineer Intern") -> str:
 
 
 class PlanTests(unittest.TestCase):
-    def test_fast_is_broad_and_internship_filtered(self):
+    def test_fast_is_last_day_with_internship_filtered_broad_sweeps(self):
         queries = linkedin.plan("fast")
-        self.assertTrue(all(q.internship_filter and q.posted_within == "r86400" for q in queries))
+        self.assertTrue(all(q.posted_within == "r86400" for q in queries))
+        broad = [q for q in queries if q.keywords in linkedin.BROAD_KEYWORDS]
+        self.assertTrue(broad and all(q.internship_filter for q in broad))
+        # New-grad roles are filed as "Entry level", so those searches skip the facet.
+        early = [q for q in queries if q.keywords in linkedin.EARLY_CAREER_KEYWORDS]
+        self.assertTrue(early and not any(q.internship_filter for q in early))
 
     def test_deep_adds_unfiltered_role_searches(self):
         deep = linkedin.plan("deep")

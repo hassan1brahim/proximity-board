@@ -1,9 +1,17 @@
-"""Relevance filters: internships only, SWE/AI/Data only.
+"""Relevance filters: early-career SWE/AI/Data roles in the user's recruiting cycles.
 
-Two independent guards, because no single source is trustworthy on its own.
+The user graduates December 2027, so three cycles are in scope:
+  Summer 2027 internships, Fall 2027 internships and co-ops, and new-grad
+  full-time roles starting Spring 2028.
+A posting that states no start date is kept as "unspecified" rather than
+dropped; only a stated date outside those windows rejects it.
+
+`classify` is the single source of truth: the scrapers, the stored-row retire
+pass and the rendered board all call it, so they cannot disagree.
+
+Two independent role guards, because no single source is trustworthy on its own.
 Simplify carries a `category` field; LinkedIn carries nothing, so titles are
-screened as well. Anything that looks full-time, senior, or non-engineering is
-dropped even if the source filed it under an internship repo.
+screened as well.
 """
 
 from __future__ import annotations
@@ -57,11 +65,9 @@ TECH_TITLE = re.compile(
 # A posting must look like an internship.
 INTERN_WORDS = re.compile(r"\b(interns?|internships?|co-?ops?|apprentice|trainee|summer analyst)\b", re.I)
 
-# Hard excludes: seniority and full-time signals that sometimes slip into
-# "internship" repos (new-grad rows are the usual offender).
+# Hard excludes: seniority and non-engineering signals.
 EXCLUDE_TITLE = re.compile(
-    r"\b(new ?grad|graduate program|entry[- ]level|full[- ]time|"
-    r"senior|(?<!technical )staff|principal|lead|manager|director|head of|vp|"
+    r"\b(senior|sr\.?|(?<!technical )staff|principal|lead|manager|director|head of|vp|"
     r"phd (only|required)|postdoc|faculty|professor|"
     r"sales|marketing|recruit|hr |human resources|finance intern|"
     r"accounting|legal|paralegal|nurse|teacher)\b",
@@ -81,36 +87,169 @@ EXCLUDE_DISCIPLINE = re.compile(
 )
 
 
+# --- the user's "not interested" screen ------------------------------------------
+# Applies to every source, curated ones included. Engineering roles that merely mention
+# a product ("Product Engineer", "Software Engineer, Product") are not caught.
+NOT_INTERESTED = re.compile(  # always out, even "Product Manager, Machine Learning"
+    r"\b(product (manager|management|owner|analyst|marketing|design\w*|strategy|operations)|"
+    r"apm|associate product manager|(technical )?program manag\w*)\b", re.I)
+# Out unless the title also carries a clear software signal ("Financial Software Engineer").
+BUSINESS = re.compile(
+    r"\b(business (analyst|analysis|development|operations|strategy|systems analyst)|biz ?ops|"
+    r"strategy|strategic|consult\w*|investment banking|banking analyst|finance|financial|"
+    r"accounting|marketing|sales|operations analyst|go[- ]to[- ]market)\b", re.I)
+NOT_INTERESTED_CATEGORIES = {"product", "product management"}
+# Graduate-degree roles. A title that also names a bachelor's ("BS/MS") stays.
+GRAD_DEGREE = re.compile(r"\b(ph\.? ?d\.?|doctoral|doctorate|masters?|master's|m\.s\.|ms|msc|mba|"
+                         r"graduate students?|postgrad\w*)(?![\w'])", re.I)
+BACHELORS = re.compile(r"\b(bs|b\.s\.|ba|b\.a\.|bachelor\w*|undergrad\w*)(?![\w'])", re.I)
+
+
+def not_interested(job) -> bool:
+    title = job.title or ""
+    if NOT_INTERESTED.search(title):
+        return True
+    if BUSINESS.search(title) and not STRONG_ROLE.search(title):
+        return True
+    if (job.category or "").strip().lower() in NOT_INTERESTED_CATEGORIES:
+        return True
+    return bool(GRAD_DEGREE.search(title)) and not BACHELORS.search(title)
+
+
+# --- Recruiting cycles --------------------------------------------------------
+
+SUMMER_2027, FALL_2027, SPRING_2028 = "summer-2027", "fall-2027", "spring-2028"
+UNSPECIFIED, OUT_OF_CYCLE = "unspecified", "other"
+# Spring 2028 new grad is classified but switched off for now (2026-11-22): add it back
+# here and FULLTIME to BoardConfig.kinds, and the new-grad feeds to the refresh scripts.
+TARGET_CYCLES = (SUMMER_2027, FALL_2027)
+CYCLE_LABEL = {
+    SUMMER_2027: "Summer 2027",
+    FALL_2027: "Fall 2027",
+    SPRING_2028: "Spring 2028",
+    UNSPECIFIED: "Start unspecified",
+    OUT_OF_CYCLE: "Other cycle",
+}
+INTERN, COOP, FULLTIME = "intern", "coop", "fulltime"
+
+COOP_WORD = re.compile(r"\bco-?ops?\b", re.I)
+# Early-career full-time signals. A bare "Software Engineer" on a company board is
+# usually an experienced hire, so full-time roles need one of these (or a new-grad feed).
+EARLY_CAREER = re.compile(
+    r"\b(new ?grad\w*|new college grad\w*|(university|college|recent) grad\w*|graduate|"
+    r"early[- ]career|entry[- ]level|junior|jr\.?|class of 20\d\d|20\d\d start|rotational|"
+    r"associate (software|data|ml|machine learning|ai|backend|frontend|full[ -]?stack|cloud|platform)|"
+    r"(engineer|developer|scientist) (i|1)(?![\w.-]))", re.I)
+# "Software Engineer II", "Data Scientist 3": past entry level.
+LEVEL_UP = re.compile(r"\b(engineer|developer|scientist|analyst)\s+(ii|iii|iv|v|[2-9])\b", re.I)
+
+# "Summer 2027" or "Summer '27"; never "Summer 12-week".
+_SEASON = re.compile(r"\b(spring|summer|fall|autumn|winter)\s*(?:of\s*)?(?:20(\d\d)|'(\d\d))\b", re.I)
+_MONTH = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|dec(?:ember)?)\.?\s*(20\d\d)\b", re.I)
+_YEAR = re.compile(r"\b(20\d\d)\b")
+_MONTH_SEASON = {"jan": "winter", "feb": "winter", "dec": "december"}
+
+
+def _dates(texts: list[str]) -> tuple[set[tuple[str, int]], set[int]]:
+    """(season, year) pairs and bare years stated anywhere in the texts."""
+    seasons: set[tuple[str, int]] = set()
+    years: set[int] = set()
+    for text in texts:
+        if not text:
+            continue
+        for season, yy, short in _SEASON.findall(text):
+            seasons.add(("fall" if season.lower() == "autumn" else season.lower(), 2000 + int(yy or short)))
+        for month, year in _MONTH.findall(text):
+            seasons.add((_MONTH_SEASON[month[:3].lower()], int(year)))
+        years.update(int(y) for y in _YEAR.findall(text))
+    return seasons, years
+
+
+def employment_kind(job) -> str | None:
+    """intern, coop, fulltime (early career only), or None for an experienced hire."""
+    title = job.title or ""
+    if COOP_WORD.search(title):
+        return COOP
+    if INTERN_WORDS.search(title):
+        return INTERN
+    if EARLY_CAREER.search(title):
+        return FULLTIME
+    source = job.source or ""
+    if source in NEW_GRAD_SOURCES:
+        return FULLTIME
+    if source in INTERN_SOURCES:
+        return INTERN
+    # ATS feeds put the employment type in `terms` ("Intern", "Internship").
+    if any(INTERN_WORDS.search(t or "") for t in job.terms or []):
+        return INTERN
+    return None
+
+
+def job_cycles(job, kind: str | None = None) -> list[str]:
+    """Recruiting cycles a posting belongs to.
+
+    [] or [UNSPECIFIED] style answers are deliberate: no stated start date means
+    "unspecified", never "reject". OUT_OF_CYCLE means a stated date misses every window.
+    """
+    kind = kind or employment_kind(job)
+    terms = [t for t in (job.terms or []) if t and t.strip().upper() != "N/A"]
+    seasons, years = _dates(terms + [job.title or ""])
+    if kind in (INTERN, COOP):
+        hits = []
+        if ("summer", 2027) in seasons:
+            hits.append(SUMMER_2027)
+        if ("fall", 2027) in seasons:
+            hits.append(FALL_2027)
+        if hits:
+            return hits
+        if seasons:
+            return [OUT_OF_CYCLE]
+        # A bare year with no season: 2027 could be either window; others cannot.
+        if years and 2027 not in years:
+            return [OUT_OF_CYCLE]
+        return [UNSPECIFIED]
+    if kind == FULLTIME:
+        # Graduating Dec 2027: a December/Winter 2027 grad date or any 2028 start fits.
+        if any(y == 2028 for _, y in seasons) or ("december", 2027) in seasons \
+                or ("winter", 2027) in seasons or 2028 in years:
+            return [SPRING_2028]
+        if seasons or any(y < 2027 or y > 2028 for y in years):
+            return [OUT_OF_CYCLE]  # e.g. "New Grad - Summer 2027" starts before graduation
+        return [UNSPECIFIED]  # includes "2027 Start" and "Class of 2027": ambiguous, keep
+    return [OUT_OF_CYCLE]
+
+
+def classify(job) -> tuple[str | None, list[str]]:
+    kind = employment_kind(job)
+    return kind, job_cycles(job, kind)
+
+
 @dataclass
 class BoardConfig:
     """Tunable relevance rules. Kept as data so the CLI can override them."""
 
-    terms: set[str] = field(default_factory=lambda: {
-        "Summer 2027", "Fall 2026", "Winter 2026", "Spring 2027",
-        "Winter 2027", "Fall 2027", "N/A",
-    })
+    # Cycles a posting may belong to. UNSPECIFIED keeps undated postings; an empty
+    # set disables the cycle check (used by callers that judge only the role).
+    cycles: set[str] = field(default_factory=lambda: {*TARGET_CYCLES, UNSPECIFIED})
+    kinds: set[str] = field(default_factory=lambda: {INTERN, COOP})
     max_tier: int = 4
     allow_categories: set[str] = field(default_factory=lambda: set(ALLOWED_CATEGORIES))
-    require_intern_word: bool = True
     linkedin_pages: int = 0  # 0 = the mode's default page cap
     linkedin_mode: str = "deep"
     linkedin_queries: list | None = None
     max_age_days: int | None = 120
 
-    def term_ok(self, terms: list[str]) -> bool:
-        if not self.terms:
+    def cycle_ok(self, job, kind: str | None = None) -> bool:
+        if not self.cycles:
             return True
-        if not terms:
-            return True  # sources that carry no season at all (LinkedIn)
-        # Some feeds give a bare season ('Summer') with no year. That is not
-        # evidence of the wrong cycle, so it passes rather than being dropped.
-        if not any(re.search(r"\b20\d\d\b", t or "") for t in terms):
-            return True
-        return any(t in self.terms for t in terms)
+        return any(c in self.cycles for c in job_cycles(job, kind))
 
 
+INTERN_SOURCES = {"simplify", "vansh", "speedyapply"}
+NEW_GRAD_SOURCES = {"simplify_newgrad", "vansh_newgrad"}
+# Trusted on discipline and location, still held to kind and cycle. The new-grad list is
+# not: it is broad (consulting, hardware, every US city), so it gets the normal checks.
 CURATED_SOURCES = {"simplify"}
-NEW_GRAD = re.compile(r"\b(new ?grad|graduate program|entry[- ]level|full[- ]time)\b", re.I)
 
 
 def keep_job(job, cfg: BoardConfig) -> bool:
@@ -118,9 +257,20 @@ def keep_job(job, cfg: BoardConfig) -> bool:
     title = job.title or ""
     category = (job.category or "").strip().lower()
 
-    # Simplify's repo is a hand-curated internship list: trust it whole, bar new-grad rows.
+    kind = employment_kind(job)
+    if kind is None or kind not in cfg.kinds:
+        return False
+    if kind == FULLTIME and LEVEL_UP.search(title):
+        return False
+    if not cfg.cycle_ok(job, kind):
+        return False
+    if not_interested(job):
+        return False
+
+    # Simplify's internship repo is hand-curated: trust it on discipline and location.
+    # It also lists some new-grad rows; those must still pass the seniority screen.
     if job.source in CURATED_SOURCES:
-        return not NEW_GRAD.search(title)
+        return not (kind == FULLTIME and EXCLUDE_TITLE.search(title))
 
     if EXCLUDE_TITLE.search(title):
         return False
@@ -142,13 +292,6 @@ def keep_job(job, cfg: BoardConfig) -> bool:
     if not category and not TECH_TITLE.search(title):
         return False
 
-    # Internship: the category-bearing feeds are internship-only repos, but the
-    # title still has to agree, because new-grad rows do appear in them.
-    if cfg.require_intern_word and not INTERN_WORDS.search(title):
-        return False
-
-    if not cfg.term_ok(job.terms or []):
-        return False
     if job.tier > cfg.max_tier:
         return False
     return True

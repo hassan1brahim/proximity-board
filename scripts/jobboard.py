@@ -32,7 +32,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from board import store  # noqa: E402
-from board.filters import BoardConfig, keep_job  # noqa: E402
+from board.filters import TARGET_CYCLES, UNSPECIFIED, BoardConfig, keep_job  # noqa: E402
 from board.geo import TIER_LABELS  # noqa: E402
 from board.resume_downloads import sync_ready_resumes  # noqa: E402
 from board.sources import DEFAULT_SOURCES, REGISTRY  # noqa: E402
@@ -71,8 +71,8 @@ def _cfg(args) -> BoardConfig:
         cfg.linkedin_pages = args.linkedin_pages
     if getattr(args, "linkedin_mode", None):
         cfg.linkedin_mode = args.linkedin_mode
-    if getattr(args, "terms", None):
-        cfg.terms = set(args.terms)
+    if getattr(args, "cycles", None):
+        cfg.cycles = set(args.cycles)
     return cfg
 
 
@@ -120,7 +120,7 @@ def cmd_refresh(args) -> int:
 
         new, upd = store.upsert(conn, result.jobs)
         removed = 0
-        if name in {"ats", "career_pages"} and result.ok:
+        if name in {"ats", "career_pages", "f500"} and result.ok:
             removed = store.mark_inactive_missing_ats(conn, result.jobs, result.successful_boards)
         elif name in store.SIGHTING_ONLY_SOURCES:
             removed = store.expire_unseen(conn, name, store.SEARCH_SAMPLE_EXPIRY_DAYS)
@@ -144,8 +144,9 @@ def cmd_refresh(args) -> int:
         if health != "ok":
             print(f"   ! DEGRADED: {_HEALTH_NOTE[health](newest)}")
 
-    # Judge only what the role is; a narrower --tier or term window must never retire rows.
-    role_cfg = dataclasses.replace(cfg, max_tier=99, terms=set())
+    # Judge the role and the default recruiting cycles; a narrower --tier or --cycles
+    # window must never retire rows.
+    role_cfg = dataclasses.replace(cfg, max_tier=99, cycles=BoardConfig().cycles)
     retired = store.retire_filtered(conn, lambda job: keep_job(job, role_cfg))
     print(f"\n{total_new} new, {total_upd} updated, {retired} retired by the current filter.")
     if degraded:
@@ -163,7 +164,7 @@ def cmd_list(args) -> int:
     if args.company:
         rows = [r for r in rows if args.company.lower() in r["company"].lower()]
     if args.new:
-        rows = [r for r in rows if r["status"] == "new"]
+        rows = [r for r in rows if r["status"] == "NEW"]
     if not rows:
         print("No jobs match. Run: jobboard refresh")
         return 0
@@ -187,11 +188,11 @@ def cmd_describe(args) -> int:
     from board.describe import backfill
 
     conn = store.connect()
-    rows = store.needing_description(conn, args.limit, max_tier=args.tier)
+    rows = store.needing_description(conn, args.limit, max_tier=args.tier, max_age_days=args.max_age_days)
     if not rows:
-        print("Every job in range already has a description.")
+        print("Every recent, not-yet-applied job in range already has a description.")
         return 0
-    print(f"Fetching {len(rows)} descriptions (tier <= {args.tier}) ...")
+    print(f"Fetching {len(rows)} descriptions (tier <= {args.tier}, posted in the last {args.max_age_days} days) ...")
     out = backfill(conn, rows)
     print(f"\n{out['fetched']} fetched, {out['failed']} unavailable.")
     return 0
@@ -215,7 +216,10 @@ def cmd_notify(args) -> int:
     elif args.dry_run:
         print(f"{out['new']} would be announced (dry run, nothing marked).")
     else:
-        print(f"{out['new']} new jobs announced ({out['sent']} notifications).")
+        named = len(out["keys"])
+        pending = out["new"] - named
+        suffix = f"; {pending} remain queued" if pending else ""
+        print(f"{named} of {out['new']} new jobs announced ({out['sent']} notifications){suffix}.")
     return 0
 
 
@@ -266,7 +270,7 @@ def cmd_autoqueue(args) -> int:
     # only the small candidate set we may queue, avoiding broad detail scraping.
     linkedin_candidates = conn.execute(
         """SELECT * FROM jobs WHERE active=1 AND status='NEW' AND source='linkedin'
-           AND tier<=? AND date_posted IS NOT NULL AND date_posted>=?
+           AND tier<=? AND first_seen>=?
            ORDER BY priority_score DESC, freshness_score DESC LIMIT ?""",
         (args.tier, cutoff, args.limit),
     ).fetchall()
@@ -286,7 +290,7 @@ def cmd_autoqueue(args) -> int:
             )
     rows = conn.execute(
         """SELECT * FROM jobs WHERE active=1 AND status='NEW' AND priority_score>=?
-           AND tier<=? AND date_posted IS NOT NULL AND date_posted>=?
+           AND tier<=? AND first_seen>=?
            ORDER BY priority_score DESC, freshness_score DESC LIMIT ?""",
         (args.min_score, args.tier, cutoff, args.limit),
     ).fetchall()
@@ -406,6 +410,18 @@ If you only create a report, still attach it with the artifacts command and leav
         )
         if result.returncode:
             print(f'Codex failed for {row["key"]} (exit {result.returncode}).', file=sys.stderr)
+    return 0
+
+
+def cmd_export_boards(args) -> int:
+    from board.sources.ats import BOARDS_PATH, export_boards
+
+    from board import web_catalog
+
+    count = export_boards(Path(args.out) if args.out else BOARDS_PATH)
+    print(f"{count} learned boards -> {args.out or BOARDS_PATH}")
+    urls = web_catalog.export()
+    print(f"{urls} company boards + {len(web_catalog.FEEDS)} feeds -> {web_catalog.WEB_SOURCES_PATH}")
     return 0
 
 
@@ -705,6 +721,80 @@ def cmd_analytics(args) -> int:
     return 0
 
 
+def cmd_insights(args) -> int:
+    data = store.insights(store.connect())
+    if not any(data.values()):
+        print("No applications tracked yet. Mark jobs APPLIED to start collecting outcomes.")
+        return 0
+    for name, groups in data.items():
+        print(f"\nBY {name.upper()}")
+        print(f"  {'group':14} {'applied':>7} {'OA+':>5} {'rej':>5} {'silent':>6} {'rate':>6}")
+        for g in groups:
+            print(f"  {g['group']:14} {g['applied']:>7} {g['positive']:>5} {g['rejected']:>5} "
+                  f"{g['silent']:>6} {g['rate']:>5.1f}%")
+    print(f"\nSilent = applied over {store.SILENT_AFTER_DAYS} days ago with no reply. "
+          "Small groups are noise; read rates only once a group has 10+ applications.")
+    return 0
+
+
+def cmd_export(args) -> int:
+    import zipfile
+
+    stamp = time.strftime("%Y-%m-%d-%H%M")
+    out_dir = Path(args.out).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    archive = out_dir / f"job-ops-backup-{stamp}.zip"
+    tmp = out_dir / f".board-{stamp}.db"
+    store.backup(store.connect(), tmp)
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(tmp, "data/board.db")
+        for rel in ("data/applications.md", "data/pipeline.md", "data/reminders.md",
+                    "profile/master.md", "cv.md"):
+            path = store.ROOT / rel
+            if path.exists():
+                zf.write(path, rel)
+    tmp.unlink()
+    print(f"Backup written: {archive} ({archive.stat().st_size / 1e6:.1f} MB)")
+    return 0
+
+
+def cmd_discover_boards(args) -> int:
+    from board import discover
+    from board.sources.ats import discover_boards
+    from board.sources.career_sites import load_companies
+
+    conn = store.connect()
+    known = {store._slug(c) for c in discover_boards().values()}
+    known |= {store._slug(e["company"]) for e in load_companies()}
+    found = discover.run(conn, known, limit=args.limit)
+    for company, vendor, token in found:
+        print(f"  + {company}: {vendor}/{token}")
+    total = len(discover.found_boards(conn))
+    print(f"{len(found)} new boards found; {total} probed boards now polled by the ats source.")
+    return 0
+
+
+def cmd_recheck(_args) -> int:
+    from board.health import recheck
+
+    checked, events = recheck()
+    summary = ", ".join(f"{len(v)} {k}" for k, v in events.items()) or "no change"
+    print(f"Rechecked {checked} down boards: {summary}.")
+    return 0
+
+
+def cmd_health(_args) -> int:
+    from board.health import HEALTH_PATH, REPORT_PATH
+
+    ledger = json.loads(HEALTH_PATH.read_text()) if HEALTH_PATH.exists() else {}
+    counts: dict[str, int] = {}
+    for state in ledger.values():
+        counts[state.get("state", "ok")] = counts.get(state.get("state", "ok"), 0) + 1
+    print(f"{len(ledger)} boards: " + ", ".join(f"{n} {k}" for k, n in sorted(counts.items())))
+    print(f"Details: {REPORT_PATH}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="jobboard", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -717,7 +807,8 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument("--linkedin-pages", type=int)
     ref.add_argument("--linkedin-mode", choices=["fast", "deep"],
                      help="fast: broad intern searches, last 24h (hourly). deep: + role searches, last week.")
-    ref.add_argument("--terms", nargs="*")
+    ref.add_argument("--cycles", nargs="*", choices=[*TARGET_CYCLES, UNSPECIFIED],
+                     help="recruiting cycles to admit (default: all three plus unspecified)")
     ref.add_argument("--stale-days", type=int, default=store.STALE_SOURCE_DAYS,
                      help="Flag a source as degraded when its newest posting is older than this.")
     ref.set_defaults(func=cmd_refresh)
@@ -746,6 +837,7 @@ def build_parser() -> argparse.ArgumentParser:
     des = sub.add_parser("describe", help="Backfill job descriptions.")
     des.add_argument("--limit", type=int, default=20)
     des.add_argument("--tier", type=int, default=3)
+    des.add_argument("--max-age-days", type=int, default=7, help="Skip postings older than this.")
     des.set_defaults(func=cmd_describe)
 
     nfy = sub.add_parser("notify", help="Announce new high-priority jobs.")
@@ -791,6 +883,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     process.set_defaults(func=cmd_process)
 
+    exb = sub.add_parser("export-boards", help="Write config/boards.json + config/web_sources.json (learned boards, public URLs).")
+    exb.add_argument("--out")
+    exb.set_defaults(func=cmd_export_boards)
+
     ren = sub.add_parser("render", help="Write the HTML board.")
     ren.add_argument("--out")
     ren.add_argument("--tier", type=int, default=4)
@@ -800,7 +896,16 @@ def build_parser() -> argparse.ArgumentParser:
         "recompute", help="Re-derive tier/distance for stored rows (after a geo update)."
     ).set_defaults(func=cmd_recompute)
     sub.add_parser("status", help="Source health and counts.").set_defaults(func=cmd_status)
+    sub.add_parser("recheck", help="Retry only the company boards that failed their last check.").set_defaults(func=cmd_recheck)
+    sub.add_parser("health", help="Per-board health counts (details in reports/board-health.md).").set_defaults(func=cmd_health)
     sub.add_parser("analytics", help="Application funnel rates from workflow history.").set_defaults(func=cmd_analytics)
+    sub.add_parser("insights", help="Outcome rates by score band, tier, source and ATS.").set_defaults(func=cmd_insights)
+    exp = sub.add_parser("export", help="Zip the board database and tracker files.")
+    exp.add_argument("--out", default="~/Documents/job-ops-backups")
+    exp.set_defaults(func=cmd_export)
+    dis = sub.add_parser("discover-boards", help="Probe Greenhouse/Lever/Ashby for companies known only by name.")
+    dis.add_argument("--limit", type=int, default=None, help="Companies to probe this run.")
+    dis.set_defaults(func=cmd_discover_boards)
 
     state = sub.add_parser("set-status", help="Move a job through the application workflow.")
     state.add_argument("key")

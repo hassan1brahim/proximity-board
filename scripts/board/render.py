@@ -13,22 +13,19 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .geo import HOME_LABEL, TIER_LABELS
+from .filters import CYCLE_LABEL, classify
+from .geo import TIER_LABELS
 from .authorization import profile_summary
-from .store import (all_jobs, applied_at_map, latest_runs, recruiters_for,
+from .store import (Job, all_jobs, applied_at_map, latest_runs, recruiters_for,
                     sources_for, stats)
 
 DESC_LIMIT = 5000
 
-# Older postings are hidden unless already applied to.
-BOARD_SINCE = int(datetime(2026, 10, 1).timestamp())
-APPLIED_STATUSES = {"APPLIED", "OA", "INTERVIEW", "OFFER", "REJECTED"}
-
 TIER_META = {
-    0: (TIER_LABELS[0], "primary", f"Primary search area near {HOME_LABEL}."),
-    1: (TIER_LABELS[1], "secondary", "Secondary preferred area."),
-    2: ("Remote (US)", "remote", "Location-independent US roles."),
-    3: ("Rest of US", "us", f"Ordered by distance from {HOME_LABEL}."),
+    0: ("New Jersey", "nj", "Home turf. Commutable from New Brunswick."),
+    1: ("New York", "ny", "One transit ride. Mostly NYC."),
+    2: ("Remote (US)", "remote", "Location-independent, work from NJ."),
+    3: ("Rest of US", "us", "Ordered by distance from New Brunswick."),
     4: ("International", "intl", "Visa and relocation required."),
     5: ("Unspecified", "intl", "Location not stated by the source."),
 }
@@ -37,9 +34,16 @@ SOURCE_LABEL = {
     "ats": "Direct ATS",
     "simplify": "Simplify",
     "vansh": "vanshb03",
+    "speedyapply": "SpeedyApply",
+    "simplify_newgrad": "Simplify New Grad",
+    "vansh_newgrad": "vanshb03 New Grad",
     "linkedin": "LinkedIn",
     "wellfound": "Wellfound",
     "yc": "Y Combinator",
+    "weworkremotely": "We Work Remotely",
+    "handshake": "Handshake",
+    "f500": "Fortune 500",
+    "jobspy": "Indeed",
 }
 
 
@@ -49,11 +53,13 @@ def _rows_payload(conn, *, include_descriptions: bool = True) -> list[dict]:
     recruiters = recruiters_for(conn)
     applied = applied_at_map(conn)
     for row in all_jobs(conn, active_only=False):
-        if ((row["date_posted"] or row["first_seen"]) < BOARD_SINCE
-                and row["key"] not in applied and row["status"] not in APPLIED_STATUSES):
-            continue
         desc = row["description"] or ""
         seen = sightings.get(row["key"], [])
+        # Same classifier the scrapers use, so the board and the refresh agree.
+        kind, cycles = classify(Job(
+            source=row["source"], company=row["company"], title=row["title"], url=row["url"],
+            category=row["category"], terms=[x for x in (row["terms"] or "").split("|") if x],
+        ))
         payload.append(
             {
                 "k": row["key"],
@@ -65,12 +71,16 @@ def _rows_payload(conn, *, include_descriptions: bool = True) -> list[dict]:
                 "mi": round(row["distance_mi"]) if row["distance_mi"] is not None else None,
                 "s": row["source"],
                 "tm": (row["terms"] or "").replace("|", ", "),
+                "kind": kind or "",
+                "cyc": cycles,
                 "sp": row["sponsorship"] if row["sponsorship"] not in (None, "Other") else "",
                 "st": row["status"],
                 "score": row["priority_score"],
                 "fresh": row["freshness_score"],
                 "posted": row["date_posted"] or row["first_seen"],
                 "postedKnown": bool(row["date_posted"]),
+                # Workday only says "Posted Today" / "Posted 3 Days Ago": a date, not a time.
+                "postedDay": row["ats_vendor"] == "workday",
                 "discovered": row["first_seen"],
                 "applicants": row["applicant_count"],
                 "reasons": json.loads(row["score_reasons"] or "[]"),
@@ -81,12 +91,13 @@ def _rows_payload(conn, *, include_descriptions: bool = True) -> list[dict]:
                 "pdf": row["resume_pdf_path"] or "",
                 "ats": row["ats_vendor"] or "",
                 "live": row["availability_status"],
+                "reo": row["reopened"],
                 "d": desc[:DESC_LIMIT] if include_descriptions else "",
                 "hasD": bool(desc),
                 "dt": len(desc) > DESC_LIMIT,
                 "new": 1 if row["status"] == "NEW" else 0,
-                # Feed order key: real posting time when the source gave one,
-                # discovery time otherwise. Never a fabricated posting date.
+                # Feed order is the real posting time when known, discovery otherwise, so an
+                # old posting a new source just surfaced does not pose as "2h ago".
                 "when": row["date_posted"] or row["first_seen"],
                 "seen": 1 if row["seen_at"] else 0,
                 "appliedAt": applied.get(row["key"]),
@@ -154,13 +165,12 @@ def render(conn, out_path: Path, max_tier: int = 4) -> Path:
     html = PAGE.replace("__ROWS__", json.dumps(rows, separators=(",", ":")))
     html = html.replace("__TIERS__", tiers_js)
     html = html.replace("__HEALTH__", json.dumps(health))
+    html = html.replace("__CYCLES__", json.dumps(CYCLE_LABEL))
     html = html.replace("__GENERATED__", generated)
     html = html.replace("__TOTAL__", str(len(rows)))
     html = html.replace("__DESCRIBED__", str(described))
     html = html.replace("__NJ__", str(counts.get(0, 0)))
     html = html.replace("__NY__", str(counts.get(1, 0)))
-    html = html.replace("__PRIMARY_LABEL__", TIER_LABELS[0])
-    html = html.replace("__SECONDARY_LABEL__", TIER_LABELS[1])
     html = html.replace("__AUTH__", profile_summary())
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -553,8 +563,8 @@ kbd{
 </header>
 
 <div class="strip">
-  <div class="stat is-nj"><span class="n">__NJ__</span><span class="l">__PRIMARY_LABEL__</span></div>
-  <div class="stat is-ny"><span class="n">__NY__</span><span class="l">__SECONDARY_LABEL__</span></div>
+  <div class="stat is-nj"><span class="n">__NJ__</span><span class="l">New Jersey</span></div>
+  <div class="stat is-ny"><span class="n">__NY__</span><span class="l">New York</span></div>
   <div class="stat"><span class="n">__TOTAL__</span><span class="l">Tracked</span></div>
   <div class="stat"><span class="n">__DESCRIBED__</span><span class="l">Descriptions</span></div>
 </div>
@@ -564,6 +574,15 @@ kbd{
   <div class="toolbar">
     <label class="pill" for="scope">Browse
       <select id="scope" aria-label="Browse jobs by location or workflow"></select>
+    </label>
+    <label class="pill" for="cycle">Cycle
+      <select id="cycle" aria-label="Recruiting cycle">
+        <option value="all">All cycles</option>
+        <option value="summer-2027">Summer 2027 · internships</option>
+        <option value="fall-2027">Fall 2027 · internships + co-ops</option>
+        <option value="unspecified">Start unspecified</option>
+        <option value="other">Other cycle</option>
+      </select>
     </label>
     <button class="pill primary" id="fReady" aria-pressed="false" type="button">Resume ready <span class="c" id="readyCount"></span></button>
     <label class="pill" for="sort">Sort
@@ -623,7 +642,9 @@ kbd{
 const ROWS = __ROWS__;
 const TIERS = __TIERS__;
 const HEALTH = __HEALTH__;
-const state = {q:"", chip:"all", sort:"new", view:"active",
+const CYCLE_LABEL = __CYCLES__;
+const KIND_LABEL = {intern:"Intern", coop:"Co-op", fulltime:"New grad"};
+const state = {q:"", chip:"all", cycle:"all", sort:"new", view:"active",
                desc:false, unseen:false, rec:false, ready:false, open:null,
                page:0, pageSize:50};
 const STATUSES = ["NEW","EVALUATING","RESUME_GENERATING","READY_TO_APPLY","APPLIED","OA","INTERVIEW","OFFER","REJECTED","WITHDRAWN"];
@@ -648,6 +669,7 @@ function refreshReadyKeys(){
   document.getElementById("readyCount").textContent = readyKeys.size;
 }
 const FOLLOWUP_DAYS = 5;
+const STALE_POSTING_DAYS = 180;  // intern postings open Jul-Aug; 60-120 days is normal
 /* Something is waiting on you when an application or a message has gone quiet.
    A replied recruiter is never chased; a job nobody was contacted about still
    counts, because that is the outreach you have not done yet. */
@@ -677,7 +699,7 @@ function refreshCounts(){
 function chipCounts(){
   const c = {all:ROWS.length, new:0, saved:0, applied:0, followup:0, tailor:0};
   ROWS.forEach(r => {
-    if (now()-r.discovered <= LATEST_HOURS*3600) c.new++;
+    if (now()-r.when <= LATEST_HOURS*3600) c.new++;
     if (r.saved) c.saved++;
     if (isApplied(r)) c.applied++;
     if (needsFollowUp(r)) c.followup++;
@@ -728,12 +750,13 @@ function match(r){
     if (state.view === "active" && isApplied(r)) return false;
     if (state.view === "applied" && !isApplied(r)) return false;
   }
-  if (state.chip === "new"){ if (now()-r.discovered > LATEST_HOURS*3600) return false; }
+  if (state.chip === "new"){ if (now()-r.when > LATEST_HOURS*3600) return false; }
   else if (state.chip === "saved"){ if (!r.saved) return false; }
   else if (state.chip === "applied"){ if (!isApplied(r)) return false; }
   else if (state.chip === "followup"){ if (!needsFollowUp(r)) return false; }
   else if (state.chip === "tailor"){ if (!r.reqAt || r.pdf) return false; }
   else if (state.chip !== "all"){ if (r.tier !== Number(state.chip)) return false; }
+  if (state.cycle !== "all" && !(r.cyc||[]).includes(state.cycle)) return false;
   if (state.desc && !r.hasD) return false;
   if (state.unseen && r.seen) return false;
   if (state.rec && recState(r) === "none") return false;
@@ -746,9 +769,8 @@ function match(r){
 }
 
 /* ---------- ordering ---------- */
-/* Default: newest posting first. A job with no posting date falls back to when we
-   discovered it, and priority only breaks ties. Fit answers "how good is this",
-   the feed answers "what just opened" - separate questions, separate controls. */
+/* Default: newest posting first; undated rows fall back to when they were found.
+   Late discoveries of old postings are caught by the Unseen filter, not by the feed. */
 const stamp = r => isApplied(r) && r.appliedAt ? r.appliedAt : r.when;
 const SORTS = {
   new:  (a,b) => stamp(b) - stamp(a) || b.score - a.score,
@@ -756,7 +778,11 @@ const SORTS = {
   near: (a,b) => (a.mi==null?1e9:a.mi) - (b.mi==null?1e9:b.mi) || b.when - a.when,
 };
 
-function age(stamp){
+function age(stamp, dayOnly){
+  if (dayOnly) {
+    const days = Math.round((new Date(now()*1000).setHours(0,0,0,0) - new Date(stamp*1000).setHours(0,0,0,0)) / 864e5);
+    return days <= 0 ? "today" : days === 1 ? "yesterday" : days+"d ago";
+  }
   const seconds = Math.max(0, now()-stamp);
   if (seconds < 3600) return Math.max(1,Math.round(seconds/60))+"m ago";
   if (seconds < DAY) return Math.round(seconds/3600)+"h ago";
@@ -824,7 +850,7 @@ function detailHTML(r){
   if (r.applicants != null) meta.push(r.applicants+"+ LinkedIn applicants");
   if (r.ats) meta.push("ATS: "+esc(r.ats));
   meta.push("Listing: "+esc(r.live.replaceAll("_"," ")));
-  meta.push(r.postedKnown ? "Posted "+age(r.posted) : "Posting date unknown");
+  meta.push(r.postedKnown ? "Posted "+age(r.posted, r.postedDay) : "Posting date unknown");
   meta.push("Discovered "+age(r.discovered));
   const body = r.d
     ? '<div class="body">'+esc(r.d)+(r.dt?"\n\n[truncated - open the posting for the full text]":"")+'</div>'
@@ -911,14 +937,21 @@ function render(){
         + (recAt ? " " + esc(age(recAt)) : "")+'</span>';
     const warn = r.sp ? '<span class="tag warn">'+esc(r.sp)+'</span>' : '';
     const ready = r.st === "READY_TO_APPLY" ? '<span class="tag ready">Ready</span>' : '';
+    const cycleTag = '<span class="tag">'+esc((r.cyc||[]).map(c=>CYCLE_LABEL[c]||c).join(" / ")
+      + (r.kind ? " · "+(KIND_LABEL[r.kind]||r.kind) : ""))+'</span>';
+    // Ghost-job signals: a listing that keeps coming back, or one open for months.
+    const ghost = r.reo
+      ? '<span class="tag warn" title="This listing closed and reappeared '+r.reo+' time(s)">Reposted ×'+r.reo+'</span>'
+      : (r.postedKnown && r.live === "ACTIVE" && now()-r.posted > STALE_POSTING_DAYS*DAY
+        ? '<span class="tag warn" title="Posted over '+STALE_POSTING_DAYS+' days ago and still open">Open '+STALE_POSTING_DAYS+'d+</span>' : '');
     const skip = r.st === "WITHDRAWN" && r.decision
       ? '<span class="tag warn" title="'+esc(r.decision)+'">Do not apply</span>' : '';
     return '<div class="row'+(r.seen?" is-seen":"")+'" role="button" tabindex="0" data-k="'+esc(r.k)+'" '
       + 'data-t="'+r.tier+'" aria-expanded="'+open+'">'
-      + '<span class="when'+(hot&&!applied?" hot":"")+(applied?" applied":"")+'">'+esc(age(leadStamp))
+      + '<span class="when'+(hot&&!applied?" hot":"")+(applied?" applied":"")+'">'+esc(age(leadStamp, leadLabel === "posted" && r.postedDay))
       +   '<small>'+leadLabel+'</small></span>'
       + '<span class="co">'+esc(r.c)+'</span>'
-      + '<span class="ti">'+esc(r.t)+warn+ready+skip+'</span>'
+      + '<span class="ti">'+esc(r.t)+cycleTag+warn+ghost+ready+skip+'</span>'
       + '<span class="lo">'+esc(r.p)+(r.mi!=null?" · "+r.mi+" mi":"")+'<br>'+sourcePills(r)+recChip
       +   (r.applicants != null ? '<span class="none">'+r.applicants+'+ applicants</span>' : '')+'</span>'
       + '<span class="fit">'+r.score+'<small>fit</small></span>'
@@ -948,15 +981,8 @@ function render(){
   shown.forEach(r => (groups[bucketOf(r)] = groups[bucketOf(r)] || []).push(r));
   const last24 = matched.filter(r => now()-r.when <= DAY).length;
   board.innerHTML = BUCKET_ORDER.filter(b => groups[b]).map(b => {
-    // A bucket holds jobs placed by posting date and jobs placed by discovery
-    // date. Saying "posted" for both would claim a date the source never gave,
-    // so the header reports the split instead.
-    const undated = groups[b].filter(r => !r.postedKnown).length;
     let blurb = BUCKET_BLURB[b];
-    if (undated) blurb += " " + undated + " of these carry no source date and are "
-      + "placed by when we found them.";
-    if (b === "TODAY") blurb += " " + last24 + " posted in the last 24 hours, "
-      + "which is what aggregators show as 0d.";
+    if (b === "TODAY") blurb += " " + last24 + " discovered in the last 24 hours.";
     return '<section class="bucket"><div class="bucket-head"><h2>'+b+'</h2>'
       + '<span class="n">'+groups[b].length+'</span>'
       + '<span class="blurb">'+esc(blurb)+'</span></div>'
@@ -980,7 +1006,7 @@ async function post(path, payload, fallbackCommand){
   if (response.ok) return await response.json();
   if (response.status === 404){
     alert("This board is newer than the server running it.\n\nRestart it so the "
-      + "new endpoints load:\n\nlaunchctl kickstart -k gui/$UID/com.$USER.codex-job-ops.board-server");
+      + "new endpoints load:\n\nlaunchctl kickstart -k gui/$UID/com.user.codex-job-ops.board-server");
     return null;
   }
   let detail = "";
@@ -1194,6 +1220,9 @@ toggle("fReady","ready");
 
 document.getElementById("sort").addEventListener("change", e => {
   state.sort = e.target.value; resetAndRender();
+});
+document.getElementById("cycle").addEventListener("change", e => {
+  state.cycle = e.target.value; resetAndRender();
 });
 document.getElementById("view").addEventListener("change", e => {
   state.view = e.target.value; resetAndRender();

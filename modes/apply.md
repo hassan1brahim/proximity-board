@@ -19,7 +19,7 @@ Read:
 3. Confirm the form still matches the same role.
 4. Extract every visible question or ask the user to paste them.
 5. Draft concise answers using report evidence.
-6. Mark sensitive fields as `Ask user` unless already present in `config/profile.yml`.
+6. Mark sensitive fields as `Ask the user` unless already present in `config/profile.yml`.
 7. Stop before submission.
 
 ## Answer Style

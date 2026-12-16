@@ -192,10 +192,47 @@ class Job:
 
     @property
     def key(self) -> str:
+        return self._key(_cycle_lane(self))
+
+    @property
+    def legacy_key(self) -> str:
+        """The key before recruiting lanes existed; rows stored under it keep it."""
+        return self._key("")
+
+    def _key(self, lane: str) -> str:
         base = dedupe_key(self.company, self.title, self.url)
+        # The title slug drops seasons and "intern", so a Fall co-op or a new-grad role
+        # would merge into the Summer intern row. Those get their own identity; summer
+        # and undated internships keep the key they always had.
+        if lane:
+            base = hashlib.sha1(f"{base}|{lane}".encode("utf-8")).hexdigest()[:16]
         if not self.uid:
             return base
         return hashlib.sha1(f"{base}|{self.uid}".encode("utf-8")).hexdigest()[:16]
+
+
+def _lanes_conflict(a: "Job", b: "Job") -> bool:
+    """True when two postings are plainly different hires: intern vs full-time, or
+    stated cycles that do not overlap. An undated posting conflicts with nothing."""
+    from .filters import FULLTIME, UNSPECIFIED, classify
+
+    (kind_a, cycles_a), (kind_b, cycles_b) = classify(a), classify(b)
+    if (kind_a == FULLTIME) != (kind_b == FULLTIME):
+        return True
+    if UNSPECIFIED in cycles_a or UNSPECIFIED in cycles_b:
+        return False
+    return not set(cycles_a) & set(cycles_b)
+
+
+def _cycle_lane(job: "Job") -> str:
+    from .filters import FALL_2027, FULLTIME, SUMMER_2027, classify
+
+    kind, cycles = classify(job)
+    if kind == FULLTIME:
+        return "fulltime"
+    if FALL_2027 in cycles and SUMMER_2027 not in cycles:
+        return "fall-2027"
+    return ""
 
 
 _TRACKING = re.compile(r"^(utm_\w+|src|source|ref|gh_src|lever-source.*|trk\w*)$", re.I)
@@ -231,8 +268,11 @@ def split_same_title(conn: sqlite3.Connection, jobs: list[Job]) -> None:
 def connect(db_path: Path | None = None) -> sqlite3.Connection:
     path = db_path or DB_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    # The always-on worker runs lanes in parallel processes: WAL lets them read while one
+    # writes, and the long timeout makes a writer wait its turn instead of failing.
+    conn = sqlite3.connect(path, timeout=120)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
     _migrate(conn)
     return conn
@@ -264,8 +304,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "canonical_url": "TEXT",
         # An explicit human "tailor this one". Kept apart from status EVALUATING,
         # which autoqueue also sets on its own guess, so the agent can tell what
-        # The user chose from what the board proposed.
+        # the user chose from what the board chose for him.
         "resume_requested_at": "INTEGER",
+        # Times a closed listing came back. Repeated relisting is a ghost-job signal.
+        "reopened": "INTEGER NOT NULL DEFAULT 0",
     }
     for name, definition in columns.items():
         if name not in existing:
@@ -315,18 +357,27 @@ def upsert(conn: sqlite3.Connection, jobs: list[Job]) -> tuple[int, int]:
         row = None
         if job.ats_vendor and job.ats_requisition_id:
             row = conn.execute(
-                "SELECT key, source, url, description, first_seen, date_posted FROM jobs WHERE ats_vendor=? AND ats_requisition_id=?",
+                "SELECT key, source, url, description, first_seen, date_posted, ats_requisition_id, active FROM jobs WHERE ats_vendor=? AND ats_requisition_id=?",
                 (job.ats_vendor, job.ats_requisition_id),
             ).fetchone()
         if row is None:
             row = conn.execute(
-                "SELECT key, source, url, description, first_seen, date_posted FROM jobs WHERE key = ?", (key,)
+                "SELECT key, source, url, description, first_seen, date_posted, ats_requisition_id, active FROM jobs WHERE key = ?", (key,)
             ).fetchone()
+        if row is None and key != job.legacy_key:
+            # Stored before lanes existed: the same link keeps its row, status and history.
+            legacy = conn.execute(
+                "SELECT key, source, url, description, first_seen, date_posted, ats_requisition_id, active FROM jobs WHERE key = ?",
+                (job.legacy_key,),
+            ).fetchone()
+            if legacy is not None and link_id(legacy["url"]) == link_id(job.url):
+                row = legacy
         if row is None:
             company_norm, title_norm = _slug(job.company), _title_slug(job.title)
             candidates = conn.execute(
                 """SELECT key,source,description,first_seen,date_posted,normalized_company,normalized_title,
-                          ats_vendor,ats_board,ats_requisition_id FROM jobs
+                          ats_vendor,ats_board,ats_requisition_id,active,company,title,url,category,terms
+                   FROM jobs
                    WHERE normalized_company IS NOT NULL AND normalized_title IS NOT NULL"""
             ).fetchall()
             for candidate in candidates:
@@ -345,13 +396,23 @@ def upsert(conn: sqlite3.Connection, jobs: list[Job]) -> tuple[int, int]:
                     None, title_norm, candidate["normalized_title"]
                 ).ratio()
                 if company_ratio >= 0.88 and title_ratio >= 0.92:
+                    other = Job(source=candidate["source"], company=candidate["company"],
+                                title=candidate["title"], url=candidate["url"] or "",
+                                category=candidate["category"],
+                                terms=[x for x in (candidate["terms"] or "").split("|") if x])
+                    if _lanes_conflict(job, other):
+                        continue  # same title, different hire: Fall co-op vs Summer intern
                     row = candidate
                     break
         if row is not None:
             key = row["key"]
         # Same feed, new link under an old key: a relisting, so it gets its own date.
+        # The same requisition at another link is not one: Disney lists each job on
+        # two Workday sites, and that re-stamped "Posted Today" as now every run.
         relisted = (row is not None and row["source"] == job.source and "url" in row.keys()
-                    and link_id(row["url"]) != link_id(job.url))
+                    and link_id(row["url"]) != link_id(job.url)
+                    and not (job.ats_requisition_id
+                             and job.ats_requisition_id == row["ats_requisition_id"]))
         if relisted and job.date_posted:
             posted = job.date_posted
         else:
@@ -397,6 +458,9 @@ def upsert(conn: sqlite3.Connection, jobs: list[Job]) -> tuple[int, int]:
                    WHERE key=?""",
                 (*payload, now, key),
             )
+            # A search sample drifting in and out of its window is not a relisting.
+            if not row["active"] and job.source not in SIGHTING_ONLY_SOURCES:
+                conn.execute("UPDATE jobs SET reopened = reopened + 1 WHERE key=?", (key,))
             if job.description and not row["description"]:
                 conn.execute(
                     "UPDATE jobs SET description=?, description_at=? WHERE key=?",
@@ -641,7 +705,9 @@ def mark_inactive_missing_ats(conn: sqlite3.Connection, jobs: list[Job],
 
 
 # Sources whose rows are search samples: they confirm a job is live but never own its data.
-SIGHTING_ONLY_SOURCES = {"linkedin"}
+# Search samples: absence from one run is not a closure, and their cards are too thin
+# to replace a row a richer feed owns.
+SIGHTING_ONLY_SOURCES = {"linkedin", "jobspy"}
 SEARCH_SAMPLE_EXPIRY_DAYS = 7
 # A source that answers HTTP 200 with a well-formed but frozen list looks
 # identical to a healthy one. Judge it on the newest posting it carries instead.
@@ -733,12 +799,20 @@ def all_jobs(conn: sqlite3.Connection, active_only: bool = True) -> list[sqlite3
     return conn.execute(sql).fetchall()
 
 
-def needing_description(conn: sqlite3.Connection, limit: int, max_tier: int = 3) -> list[sqlite3.Row]:
+DONE_STATUSES = ("APPLIED", "OA", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN")
+
+
+def needing_description(conn: sqlite3.Connection, limit: int, max_tier: int = 3,
+                        max_age_days: int = 7) -> list[sqlite3.Row]:
+    """Recent jobs not yet applied to: an old or finished posting's description changes nothing."""
+    since = int(time.time()) - max_age_days * 86400
     return conn.execute(
-        """SELECT * FROM jobs
+        f"""SELECT * FROM jobs
            WHERE active = 1 AND tier <= ? AND (description IS NULL OR description = '')
+             AND status NOT IN ({",".join("?" * len(DONE_STATUSES))})
+             AND COALESCE(date_posted, first_seen) >= ?
            ORDER BY priority_score DESC, freshness_score DESC LIMIT ?""",
-        (max_tier, limit),
+        (max_tier, *DONE_STATUSES, since, limit),
     ).fetchall()
 
 
@@ -938,3 +1012,62 @@ def analytics(conn: sqlite3.Connection) -> dict:
         "interview_rate": (100 * interviews / applied) if applied else 0,
         "stages": stages,
     }
+
+
+SILENT_AFTER_DAYS = 21
+_POSITIVE = ("OA", "INTERVIEW", "OFFER")
+
+
+def insights(conn: sqlite3.Connection, now: int | None = None) -> dict[str, list[dict]]:
+    """Outcome rates per score band, location tier, source and ATS vendor.
+
+    Answers "which kinds of jobs actually answer me", so the ranking weights can be
+    tuned from evidence. An application with no reply after SILENT_AFTER_DAYS
+    counts as silent, not rejected.
+    """
+    now = now or int(time.time())
+    rows = conn.execute(
+        """SELECT j.key, j.priority_score, j.tier, j.source, COALESCE(j.ats_vendor,'other') vendor,
+                  MIN(CASE WHEN e.to_status='APPLIED' THEN e.happened_at END) applied_at,
+                  MAX(CASE WHEN e.to_status IN ('OA','INTERVIEW','OFFER') THEN 1 ELSE 0 END) positive,
+                  MAX(CASE WHEN e.to_status='REJECTED' THEN 1 ELSE 0 END) rejected
+           FROM jobs j JOIN job_events e ON e.job_key=j.key
+           GROUP BY j.key HAVING applied_at IS NOT NULL OR positive=1 OR rejected=1"""
+    ).fetchall()
+
+    def band(score: int) -> str:
+        return "80+" if score >= 80 else "70-79" if score >= 70 else "60-69" if score >= 60 else "<60"
+
+    dimensions = {
+        "score band": lambda r: band(r["priority_score"]),
+        "tier": lambda r: str(r["tier"]),
+        "source": lambda r: r["source"],
+        "ats": lambda r: r["vendor"],
+    }
+    out: dict[str, list[dict]] = {}
+    for name, bucket in dimensions.items():
+        groups: dict[str, dict] = {}
+        for row in rows:
+            g = groups.setdefault(bucket(row), {"group": bucket(row), "applied": 0, "positive": 0,
+                                                "rejected": 0, "silent": 0})
+            g["applied"] += 1
+            if row["positive"]:
+                g["positive"] += 1
+            elif row["rejected"]:
+                g["rejected"] += 1
+            elif row["applied_at"] and now - row["applied_at"] > SILENT_AFTER_DAYS * 86400:
+                g["silent"] += 1
+        for g in groups.values():
+            g["rate"] = round(100 * g["positive"] / g["applied"], 1) if g["applied"] else 0.0
+        out[name] = sorted(groups.values(), key=lambda g: (-g["applied"], g["group"]))
+    return out
+
+
+def backup(conn: sqlite3.Connection, dest: Path) -> Path:
+    """Consistent copy of the live board via SQLite's online backup API."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    target = sqlite3.connect(dest)
+    with target:
+        conn.backup(target)
+    target.close()
+    return dest

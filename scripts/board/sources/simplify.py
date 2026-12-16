@@ -1,4 +1,4 @@
-"""SimplifyJobs / Pitt CSC internship repos.
+"""SimplifyJobs / Pitt CSC internship and new-grad repos.
 
 The README tables everyone reads are generated from a structured
 `.github/scripts/listings.json`, which is what we consume. Roughly 17k rows of
@@ -19,6 +19,9 @@ from ..store import Job, link_id
 REPOS = [
     "SimplifyJobs/Summer2027-Internships",
 ]
+NEW_GRAD_REPOS = [
+    "SimplifyJobs/New-Grad-Positions",
+]
 PATH = ".github/scripts/listings.json"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 
@@ -29,8 +32,16 @@ def _get_json(url: str, timeout: int = 60):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def bachelors_ok(raw: dict) -> bool:
+    """New-grad rows list accepted degrees; PhD- or Master's-only roles are out of reach."""
+    degrees = raw.get("degrees") or []
+    return not degrees or "Bachelor's" in degrees
+
+
 def _to_job(raw: dict, source: str) -> Job | None:
     if not raw.get("active") or not raw.get("is_visible", True):
+        return None
+    if not bachelors_ok(raw):
         return None
     locations = raw.get("locations") or []
     place = best_place(locations)
@@ -51,13 +62,13 @@ def _to_job(raw: dict, source: str) -> Job | None:
     return job if job.company and job.title and job.url else None
 
 
-def fetch(cfg) -> "object":
+def _fetch(cfg, name: str, repos: list[str]) -> "object":
     from . import SourceResult
 
     seen: dict[str, Job] = {}
     fetched = 0
     errors = []
-    for repo in REPOS:
+    for repo in repos:
         url = f"https://raw.githubusercontent.com/{repo}/dev/{PATH}"
         try:
             rows = _get_json(url)
@@ -66,14 +77,23 @@ def fetch(cfg) -> "object":
             continue
         fetched += len(rows)
         for raw in rows:
-            job = _to_job(raw, "simplify")
+            job = _to_job(raw, name)
             if job and keep_job(job, cfg):
                 seen.setdefault(link_id(job.url), job)
 
     if not seen and errors:
-        return SourceResult("simplify", False, [], fetched, "; ".join(errors))
+        return SourceResult(name, False, [], fetched, "; ".join(errors))
     jobs = sorted(seen.values(), key=lambda j: sort_key(best_place(j.locations)))
-    note = f"{len(REPOS) - len(errors)}/{len(REPOS)} repos"
+    note = f"{len(repos) - len(errors)}/{len(repos)} repos"
     if errors:
         note += f"; errors: {'; '.join(errors)}"
-    return SourceResult("simplify", True, jobs, fetched, note)
+    return SourceResult(name, True, jobs, fetched, note)
+
+
+def fetch(cfg) -> "object":
+    return _fetch(cfg, "simplify", REPOS)
+
+
+def fetch_new_grad(cfg) -> "object":
+    """Simplify's new-grad list: full-time early-career roles, no season field."""
+    return _fetch(cfg, "simplify_newgrad", NEW_GRAD_REPOS)

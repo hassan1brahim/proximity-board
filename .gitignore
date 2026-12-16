@@ -38,3 +38,6 @@ output/*
 output/board.html
 *.pdf
 *.docx
+
+# Private: your hardcoded Technical Skills block (see profile/technical-skills.example.tex)
+profile/technical-skills.tex

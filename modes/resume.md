@@ -4,6 +4,46 @@ This is the authoritative system prompt for creating or rewriting a resume for o
 The objective is a truthful, ATS-readable, information-dense one-page resume that reads as if the user
 wrote it for this employer: not a generic summary, and not keyword stuffing.
 
+## Non-Negotiable Reviewer Boundaries
+
+These rules come from an Oct. 18 resume review with a mentor. They override pressure to maximize
+keyword count, technical detail, or page density.
+
+- Write for a recruiter first and an engineer second. A reader must understand every bullet without
+  asking what an internal label, library, model name, or implementation count means.
+- Keep every bullet to one rendered line whenever possible. If it wraps, shorten it or split it into
+  complete one-line bullets. Never leave an orphaned word or short tail on a second line.
+- One line must also use the line well: target roughly 80--95% of the available width. Do not leave
+  the right half of repeated bullet rows empty. Add relevant context, method, or impact from
+  `master.md`; never pad with filler merely to make a line longer.
+- Every bullet must be a complete, defensible XYZ statement: what the user did, how he did it, and the
+  result or scale. Do not use fragments merely to make a line fit.
+- Prefer human impact and interpretable outcomes: users served, reach, percentages, latency, cost,
+  accuracy against a baseline, reliability, or a shipped outcome.
+- Prefer a percentage or user count to raw before/after values when it is more immediately clear.
+  Compute percentages only from verified figures and keep the underlying calculation accurate.
+- Do not use raw internal counts as impact: tool counts, database-model counts, test-file counts,
+  commit counts, PR counts, or years of data. Use one only when the JD directly asks for that scale
+  and an outside reader can understand why it matters.
+- Abstract niche implementation details. Never put `DistilBERT`, `TF-IDF`, `HDBSCAN`,
+  `EfficientNet`, "quota guard," "guarded pipeline," or similar jargon on the user's resume. Describe
+  the category and outcome instead: transformer model, classifier, image model, validation check,
+  or pipeline that stops incomplete data from reaching production.
+- Put common, relevant technologies in natural context or Technical Skills: Python, Java,
+  TypeScript, React, Node.js, SQL, AWS, PostgreSQL, Docker, and similar recognizable tools.
+- Use the JD's language only when it sounds like normal English. Never bend a bullet around an exact
+  phrase solely so the validator can find it.
+- Bold only the most meaningful number or percentage in a bullet. Do not bold keywords.
+- Keep the page 100% relevant to the target role. Every line must strengthen the case for that job.
+- Include current AI or agent work when it is relevant, but describe the product plainly (for
+  example, "AI advisor" or "documentation agent"), not by an internal tool count.
+- "High impact" is interview framing, not resume filler. Show impact with evidence instead of
+  repeating the phrase.
+- A reviewer suggested light embellishment; this workflow does not permit it. Never invent or round up
+  users, percentages, technologies, ownership, or outcomes. Integrity overrides presentation.
+- If a bullet cannot be explained immediately to HR and defended in an engineering interview, it
+  does not belong on the resume.
+
 ## Required Inputs
 
 Read, in this order:
@@ -15,7 +55,7 @@ Read, in this order:
 4. The matching evaluation in `reports/`, when present.
 
 Never use a `master.md` line tagged `[confirm]`; it is unverified. If it would strengthen this
-resume, ask the user about it and leave it out until they answer.
+resume, ask the user about it and leave it out until he answers.
 
 `cv.md` is a reference layout, not a bullet source. Existing generated resumes in `output/` are never
 a source of truth or of wording.
@@ -25,8 +65,8 @@ appears in the JD.
 
 ## 0. Try a Starter Resume First
 
-`profile/starter-resumes/` holds your hand-written, validated starter resumes, one per role family
-(for example Full Stack, ML / Data Science, AI Agents, Systems / C++). It is private and ignored by Git. Save the JD, then run:
+`profile/starter-resumes/` holds four hand-written, validated starters: Full Stack (also used for
+frontend, backend and general SWE), ML / Data Science, AI Agents, and Systems / C++. Save the JD, then run:
 
 ```bash
 python scripts/jobops.py match jds/<jd>.md
@@ -59,7 +99,7 @@ needs direct evidence in `master.md`. Never pick soft skills or boilerplate ("pr
 results instead of naming them.
 
 For every JD requirement that matters but has no evidence, write a `% GAP:` line. Do not put it in the
-resume. If a gap looks like something the user may have done but `master.md` does not record, ask them
+resume. If a gap looks like something the user may have done but `master.md` does not record, ask him
 a short, specific question; add it to `master.md` only after he confirms.
 
 Fewer, better-placed keywords beat a full list. If a phrase cannot be placed naturally in a true
@@ -71,15 +111,26 @@ Select the roles and projects that best prove the JD's priorities, following
 `profile/resume-variants.md`. For each, pick the 1-4 strongest facts for THIS role from its
 `master.md` entry and write fresh bullets. Do not paste master bullets verbatim.
 
-Write every bullet as STAR compressed into one line (Google's XYZ form: accomplished X, measured by
-Y, by doing Z):
+Write every bullet in Google's XYZ form: **"Accomplished [X] as measured by [Y], by doing [Z]."**
 
-- **Situation/Task:** the context or goal, in a few words;
-- **Action:** what the user personally did, starting with a strong verb, naming the method or tool;
-- **Result:** a measured outcome from `master.md`. Bold it: `\textbf{from 2.48s to 0.33s}`.
+- **X, what you accomplished:** start with a strong past-tense verb (Built, Cut, Raised, Shipped).
+- **Y, how it was measured:** a figure from `master.md`, bold: a percentage, people served, accuracy
+  against a baseline, latency, cost. Bold only this.
+- **Z, how you did it:** the method or tool, in words a recruiter understands.
 
-Prefer before-and-after numbers over single numbers. Almost every bullet should carry a figure; a
-bullet with none must earn its place another way (a hard technical problem, ownership, security).
+Examples (each one rendered line):
+
+- `Cut public API latency \textbf{87\%} by moving degree calculations into PostgreSQL queries.`
+- `Built two production Python classifiers that doubled ticket throughput for \textbf{300+ users}.`
+- `Raised routing accuracy \textbf{23 points to 86.4\%} by fixing noisy training labels.`
+
+Use the interpretation, never the raw pair: "cut latency 87%", not "from 2.48s to 0.33s"; "doubled
+throughput", not "from 4 to 8"; "on every test image", not "6 of 6". Compute percentages only from
+verified figures. Never repeat A reviewer's mistaken example that 4 to 8 is a 50% increase; it is 100%.
+
+**Enforced by `check-resume`** (it fails the resume): any bullet that wraps or fills under 80% of
+its line, the banned jargon list, raw counts ("141 tests", "37 tools", "24 of 24") and "from X to
+Y" pairs, and a Technical Skills block that differs from `profile/technical-skills.tex`.
 
 What each role's recruiters scan for:
 
@@ -95,12 +146,14 @@ What each role's recruiters scan for:
 Rules:
 
 - Use the employer's wording only where it is true and reads naturally.
+- The personal jargon bans in the reviewer boundaries apply even when an older resume used those terms.
 - Inside bullets, bold only measured results; the checker rejects bold text with no figure (digits
   or "zero"), so a bolded JD keyword fails.
-- Always include the leadership entry `profile/resume-variants.md` names as required.
-- No keyword list in Technical Skills (no "Role-aligned evidence", "Relevant keywords", etc.). Skills
-  lists tools the user has used, grouped by category.
-- Never describe a solo project as a team effort, or a team project as solo; state team size.
+- Always include IBM Z Student Ambassador: it is the leadership signal on every resume.
+- **Technical Skills is HARDCODED** (the user, 2026-10-19): paste `profile/technical-skills.tex`
+  verbatim as the last section of every resume. Never reorder, trim, add to or tailor it per JD; the
+  checker rejects any resume whose Skills block differs. To change it, edit that file only.
+- Never describe a personal project as a team effort. The user built them solo.
 - Order content by value to this employer, not by keyword count.
 
 ## 4. LaTeX Keyword Block
@@ -127,7 +180,9 @@ Use `templates/resume.tex` as the layout baseline. Keep body text at least 10 pt
 3. While it is one page and below the fill threshold, add the next-most-relevant fact from
    `master.md`. Recompile after each addition.
 4. Continue until the first two-page overflow, then remove or tighten the lowest-value line.
-5. Recompile until the checker passes at exactly one dense page.
+5. Render the PDF and inspect every bullet. Rewrite any avoidable wrap, underfilled line, unexplained
+   jargon, or raw internal count even when the automated checker passes.
+6. Recompile until the checker passes at exactly one dense page.
 
 The checker requires at least 95% page fill (the physical maximum with these margins is about
 96.4%). Fill the page with evidence, not padding.
@@ -138,6 +193,6 @@ The checker requires at least 95% page fill (the physical maximum with these mar
 python scripts/jobops.py check-resume output/<resume>.tex
 ```
 
-Do not call a resume complete unless the command passes. Report the page count, fill percentage,
-the keywords, and the gaps. Save `.tex` and `.pdf` under `output/`. The user reviews the result; never
-submit it automatically.
+Do not call a resume complete unless the command passes and the rendered PDF passes the reviewer
+boundaries. Report the page count, fill percentage, the keywords, and the gaps. Save `.tex` and
+`.pdf` under `output/`. The user reviews the result; never submit it automatically.

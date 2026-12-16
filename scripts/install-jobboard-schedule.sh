@@ -9,11 +9,13 @@ LABEL="$LABEL_PREFIX.jobboard"
 HOURLY_LABEL="$LABEL_PREFIX.jobboard-hourly"
 SERVER_LABEL="$LABEL_PREFIX.board-server"
 ARCHIVE_LABEL="$LABEL_PREFIX.resume-archive"
+RECHECK_LABEL="$LABEL_PREFIX.jobboard-recheck"
+WORKER_LABEL="$LABEL_PREFIX.jobboard-worker"
 
 chmod +x "$REPO/scripts/jobboard_daily.sh" "$REPO/scripts/jobboard_hourly.sh"
 mkdir -p "$HOME/Library/LaunchAgents"
 
-for job_label in "$LABEL" "$HOURLY_LABEL" "$SERVER_LABEL" "$ARCHIVE_LABEL"; do
+for job_label in "$LABEL" "$HOURLY_LABEL" "$SERVER_LABEL" "$ARCHIVE_LABEL" "$RECHECK_LABEL" "$WORKER_LABEL"; do
     suffix="${job_label#"$LABEL_PREFIX."}"
     src="$REPO/scripts/com.user.codex-job-ops.$suffix.plist"
     dest="$HOME/Library/LaunchAgents/$job_label.plist"
