@@ -38,6 +38,7 @@ Controls how the board ranks location. Coordinates are used only for local dista
 | `primary_state`, `primary_label` | State code ranked first, and its display name | Empty |
 | `secondary_state`, `secondary_label` | State code ranked second, and its display name | Empty |
 | `linkedin_geos` | LinkedIn search geographies, in priority order | `["United States"]` |
+| `jobspy_locations` | Indeed search locations as `["City, ST", miles]` pairs; a nationwide search is always added | `[]` |
 
 Without this file the board still works; it ranks the whole US by distance from the default point.
 
