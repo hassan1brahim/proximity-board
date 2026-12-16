@@ -19,6 +19,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from ..config import board_config
 from ..filters import keep_job
 from ..geo import best_place
 from ..store import Job, link_id
@@ -28,7 +29,15 @@ PYTHON = Path(os.environ.get(
 RUNNER = Path(__file__).with_name("jobspy_runner.py")
 SITES = os.environ.get("JOBSPY_SITES", "indeed").split(",")
 
-LOCATIONS = [("New Brunswick, NJ", 50), ("New York, NY", 25), ("United States", None)]
+
+
+def _locations() -> list[tuple[str, int | None]]:
+    """Search locations from config/board.json ("jobspy_locations": [["City, ST", miles], ...])."""
+    configured = board_config().get("jobspy_locations") or []
+    places = [(str(name), int(miles) if miles else None) for name, miles in configured]
+    return places + [("United States", None)]
+
+
 TERMS = [
     "software engineer intern", "software developer intern", "machine learning intern",
     "data science intern", "AI engineer intern", "data engineer intern",
@@ -38,7 +47,7 @@ TERMS = [
 
 def _queries() -> list[dict]:
     out = []
-    for location, distance in LOCATIONS:
+    for location, distance in _locations():
         for term in TERMS:
             query = {"term": term, "location": location}
             if distance:

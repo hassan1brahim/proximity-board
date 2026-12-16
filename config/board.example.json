@@ -8,5 +8,6 @@
   "primary_label": "Primary area",
   "secondary_state": "",
   "secondary_label": "Secondary area",
-  "linkedin_geos": ["United States"]
+  "linkedin_geos": ["United States"],
+  "jobspy_locations": [["Your City, ST", 50]]
 }
