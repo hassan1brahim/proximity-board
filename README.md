@@ -1,14 +1,17 @@
-# Local Job Ops Template
+# Proximity Board
 
-A private-by-default job-search workspace for Codex or Claude Code. It includes:
+A private-by-default job-search workspace for Codex or Claude Code. It ranks early-career roles by how close they are to you, then helps you tailor resumes and track every application. It includes:
 
-- a locally hosted job board at `http://localhost:8765`;
-- job discovery from public feeds and direct ATS pages;
+- a locally hosted job board at `http://localhost:8765`, ranked by distance from your home point;
+- job discovery from public feeds, direct ATS pages, Fortune 500 career sites, and curated internship lists;
+- a board health ledger that flags dead or blocked sources;
+- an MCP server (`scripts/board_mcp.py`) so an agent can search the board and record statuses;
 - a persistent SQLite workflow tracker;
 - job-description fetching and evaluation playbooks;
 - evidence-grounded, one-page LaTeX resume generation and validation;
 - application status, reminders, and analytics;
-- optional macOS scheduling.
+- playbooks for covers, interviews, outreach, research, inbox sync and upskilling (`modes/`);
+- optional macOS scheduling, including a recheck job that retires dead postings.
 
 It does **not** auto-submit applications. The workflow stops at a reviewable resume and application link.
 
@@ -86,6 +89,14 @@ Record ordering rules and role-specific emphasis, such as which experience must 
 
 Set your home coordinates, primary/secondary state codes, display labels, and LinkedIn search queries. Coordinates are used only for local distance ranking.
 
+### Recruiting cycles
+
+`scripts/board/filters.py` decides which postings count as in scope (`TARGET_CYCLES`, currently Summer 2027 and Fall 2027 internships and co-ops). Edit those constants to match your own graduation timeline.
+
+### `profile/technical-skills.tex` (optional)
+
+Copy `profile/technical-skills.example.tex` if you want `check-resume` to require one hardcoded Technical Skills block on every resume. The real file is ignored by Git.
+
 ## Use the local tracker and board
 
 ```bash
@@ -133,7 +144,10 @@ It installs the local board server plus hourly and twice-daily refresh jobs. Rev
 | `data/*.example.md` | Empty tracking templates |
 | `scripts/jobboard.py` | Discovery, tracking, local server, and analytics CLI |
 | `scripts/jobops.py` | Intake, fetching, tracker, and resume validation CLI |
-| `modes/` | Evaluation, resume, application, and tracking playbooks |
+| `modes/` | Evaluation, resume, application, tracking, cover, interview, outreach, research, inbox and upskill playbooks |
+| `scripts/board/` | Sources (ATS, career pages, Fortune 500, Simplify, JobSpy, Wellfound, WeWorkRemotely), filters, geo ranking, health ledger |
+| `scripts/board_mcp.py` | MCP server exposing board search and status tools |
+| `docs/WEB_AGENT.md` | How to run discovery from a hosted agent that cannot read your local database |
 | `templates/resume.tex` | ATS-readable LaTeX starting point |
 | `tools/jd_fetcher/` | Deterministic job-description fetcher |
 
