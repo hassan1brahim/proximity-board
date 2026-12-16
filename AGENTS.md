@@ -41,6 +41,28 @@ System-owned files can be edited when improving the workspace:
 - `docs/*`
 - `templates/*`
 
+## Skills
+
+Procedures live in `.claude/skills/<name>/SKILL.md`. Codex has no skill loader, so open the file directly.
+
+| User intent | Skill |
+|---|---|
+| New to the repo, "set this up", `doctor` fails, board is empty | `setup` |
+| Find roles, what's new, refresh, status, blocked sources, filters | `board` |
+| Evaluate a role, tailor a resume, pipeline, tracker | `job-ops` |
+| `/apply-run`, "do an application run" | `apply-run` |
+
+## Working with this repo: best practices
+
+- **Start every session** with `python scripts/jobops.py doctor`. If it fails, use the `setup` skill before anything else.
+- **Never read or edit user-layer files casually.** Open `cv.md`, `profile/*` and `data/*` only when the task needs them, and never copy their contents into commits, issues, PRs or logs.
+- **Run long jobs in the background.** `jobboard.py refresh` takes minutes; start it, keep working, and check `jobboard.py status` after.
+- **Check source health before trusting results.** A blocked source means thin coverage, not "no roles".
+- **Verify before reporting.** Count from the tracker or database, not from memory, and say what you did not check.
+- **Ask for missing facts.** If the evidence bank cannot support a claim, ask the user; do not infer.
+- **Keep changes reviewable.** Small commits, tests run per module with `python -m unittest tests.<module>`, and no personal data in any tracked file.
+- **Stop at the line.** Never submit, send or accept terms without the user's explicit go-ahead, except inside `/apply-run` with a count, within its rules.
+
 ## Command Routing
 
 | User intent | Read |

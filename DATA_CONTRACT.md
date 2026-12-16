@@ -30,7 +30,7 @@ These files define behavior and can be improved as the workspace evolves.
 | `scripts/*` | Local deterministic helper commands |
 | `templates/*` | System-owned, ATS-readable artifact templates |
 | `tools/*` | Vendored or adapted deterministic tools |
-| `docs/*` | Source notes and design docs |
+| `docs/*`, `.claude/skills/*` | Architecture notes, and the setup, board, job-ops and apply-run skills |
 
 ## Rule
 

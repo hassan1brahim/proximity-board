@@ -6,7 +6,7 @@ Start by reading:
 
 1. `AGENTS.md` — canonical operating rules.
 2. `DATA_CONTRACT.md` — user-owned vs system-owned files.
-3. `README.md` — repo layout and quick start.
+3. `README.md` — overview and quick start. Procedures live in the skills below.
 
 Then run:
 
@@ -15,6 +15,22 @@ python scripts/jobops.py doctor
 ```
 
 Also read `docs/MAINTENANCE.md` for the weekly workspace review and data-audit routine.
+
+## Skills
+
+Use the matching skill before working, from `.claude/skills/`:
+
+- `setup`: first-time setup, `doctor` failures, an empty board.
+- `board`: find and rank roles, refresh, sources, filters, troubleshooting.
+- `job-ops`: evaluate a role, tailor a resume, pipeline, tracker.
+- `apply-run`: only when the user types `/apply-run` or asks for an application run.
+
+## Session habits
+
+- Run `python scripts/jobops.py doctor` first; if it fails, use `setup`.
+- Start `jobboard.py refresh` in the background and check `jobboard.py status` for blocked sources before reporting coverage.
+- Count results from the tracker or database, and say what you did not check.
+- Keep personal data out of commits, PRs and logs. Ask for missing facts instead of inferring them.
 
 ## How To Use This Repo
 
