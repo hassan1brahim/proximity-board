@@ -8,7 +8,7 @@ argument-hint: "[pipeline | apply | tracker | <job-url-or-jd>]"
 
 # job-ops
 
-Read `AGENTS.md`, `DATA_CONTRACT.md`, and `CLAUDE.md`.
+Read `CLAUDE.md`.
 
 Then route:
 

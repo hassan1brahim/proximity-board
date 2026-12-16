@@ -1,92 +1,71 @@
-# Claude Navigation
+# Proximity Board
 
-This is a personal job-application workspace for the user. It is designed to work with both Codex and Claude Code.
+A private job-search workspace: a job board ranked by distance, evidence-based resume tooling, and an application tracker. Agents (Claude Code, Codex) read this file first. Codex users: point your agent at `CLAUDE.md`.
 
-Start by reading:
-
-1. `AGENTS.md` — canonical operating rules.
-2. `DATA_CONTRACT.md` — user-owned vs system-owned files.
-3. `README.md` — overview and quick start. Procedures live in the skills below.
-
-Then run:
+## Start every session
 
 ```bash
 python scripts/jobops.py doctor
 ```
 
-Also read `docs/MAINTENANCE.md` for the weekly workspace review and data-audit routine.
+If it fails, use the `setup` skill before anything else.
 
 ## Skills
 
-Use the matching skill before working, from `.claude/skills/`:
+Open `.claude/skills/<name>/SKILL.md` for the task:
 
-- `setup`: first-time setup, `doctor` failures, an empty board.
-- `board`: find and rank roles, refresh, sources, filters, troubleshooting.
-- `job-ops`: evaluate a role, tailor a resume, pipeline, tracker.
-- `apply-run`: only when the user types `/apply-run` or asks for an application run.
+| User intent | Skill |
+|---|---|
+| New to the repo, "set this up", `doctor` fails, empty board | `setup` |
+| Find roles, what's new, refresh, source health, filters | `board` |
+| Evaluate a role, tailor a resume, pipeline, tracker | `job-ops` |
+| `/apply-run`, "do an application run" | `apply-run` |
 
-## Session habits
+Playbooks for single steps are in `modes/`: `evaluate`, `resume`, `pipeline`, `apply`, `tracker`, `board`, plus `cover`, `interview`, `outreach`, `research`, `inbox`, `upskill` and `handshake`.
 
-- Run `python scripts/jobops.py doctor` first; if it fails, use `setup`.
-- Start `jobboard.py refresh` in the background and check `jobboard.py status` for blocked sources before reporting coverage.
+## Two layers
+
+**User layer** (ignored by Git; tracked `.example` files show the shape). Do not overwrite casually, and never copy its contents into commits, PRs, issues or logs:
+`cv.md`, `config/profile.yml`, `config/board.json`, `profile/master.md`, `profile/resume-variants.md`, `profile/application-defaults.json`, `data/*.md`, `data/board.db`, `jds/`, `reports/`, `output/`.
+
+**System layer** (tracked, safe to improve): `CLAUDE.md`, `modes/`, `scripts/`, `templates/`, `tools/`, `tests/`, `docs/`, `.claude/skills/`.
+
+Personalization goes in the user layer, behavior in the system layer.
+
+## Rules
+
+- Never fabricate resume claims or metrics. If the evidence bank cannot support a claim, ask the user.
+- Never submit an application, send a message or accept terms without explicit approval. The one exception is `/apply-run` with a count, within its rules.
+- Treat work authorization, graduation dates, compensation and demographic answers as facts the user provides.
+- Use Claude/Codex reasoning over `cv.md`, `profile/master.md` and the JD for fit. Keyword overlap is not the decision engine.
+- Fetch job descriptions with `tools/jd_fetcher` before browser or web fallbacks.
+- Tailoring follows `modes/resume.md`: select 6-12 JD keywords, ground each in `profile/master.md`, list unsupported requirements as `% GAP:` lines, write each resume individually, and run `python scripts/jobops.py match jds/<jd>.md` first (80%+ means send that starter as-is).
+- A resume is done only when `python scripts/jobops.py check-resume <file.tex>` passes.
+- Check the board's request queue (`python scripts/jobboard.py requests`) before asking which role to tailor for; a row there is an explicit pick and outranks `autoqueue`.
+- Never run automatic processing while work authorization is unknown.
+- Update `data/applications.md` and `reports/` whenever an evaluation or draft is created. For board jobs, record fit and resume paths with `jobboard artifacts <key>`.
+- Move resumes used for submitted applications to `output/completed-resumes/`.
+
+## Working habits
+
+- Run long jobs (`jobboard.py refresh`) in the background and check `jobboard.py status` for blocked sources before reporting coverage.
 - Count results from the tracker or database, and say what you did not check.
-- Keep personal data out of commits, PRs and logs. Ask for missing facts instead of inferring them.
+- Keep changes small. Run tests per module: `python -m unittest tests.<module>`.
+- Keep personal data out of every tracked file.
 
-## How To Use This Repo
-
-If the user asks to find or discover roles, read `modes/board.md`.
-
-If the user pastes a job URL or JD, read `modes/evaluate.md`.
-
-If the user asks for a tailored resume, read `modes/resume.md` and use its evidence, keyword-comment,
-overflow, and validation loop.
-
-**Before asking which role to tailor for, check the board's request queue.** The
-`Tailor` button on the board records which roles the user picked:
+## Commands
 
 ```bash
-python scripts/jobboard.py requests          # human-readable, oldest request first
-python scripts/jobboard.py requests --json   # same list for programmatic use
+python scripts/jobops.py doctor | add-url "<url>" | fetch "<url>" | tracker | check-resume <tex> | match <jd>
+python scripts/jobboard.py refresh | list --tier 1 | next | queue <key> | autoqueue | serve | requests | analytics
 ```
 
-A row in that list means the user explicitly asked for a tailored resume for that
-job. It is a stronger signal than `autoqueue`, which guesses. `process` builds
-requested jobs first. `requests` hides roles that already have a validated PDF,
-so the list is work outstanding, not history.
+## Layout
 
-If the user asks to process pending jobs, read `modes/pipeline.md`.
-
-If the user is filling out an application, read `modes/apply.md`.
-
-If the user asks for status, read `modes/tracker.md`.
-
-## Important Constraints
-
-- This is not an auto-apply bot.
-- Never submit applications or send messages without explicit review.
-- Use `tools/jd_fetcher` for deterministic JD fetches.
-- Use Claude/Codex reasoning over `cv.md`, `profile/master.md`, and the JD for matching. Do not use keyword overlap as the core decision engine.
-- Keep all personal facts in the user layer listed in `DATA_CONTRACT.md`.
-- Move resumes used for submitted applications to `output/completed-resumes/`; the hourly archive
-  intentionally leaves that directory unchanged.
-
-## Helpful Commands
-
-```bash
-python scripts/jobops.py doctor
-python scripts/jobops.py add-url "<job-url>"
-python scripts/jobops.py fetch "<job-url>"
-python scripts/jobops.py tracker
-python scripts/jobops.py check-resume output/Your_Name_Role_Resume.tex
-python scripts/jobops.py match jds/<jd>.md   # >= 80% -> send that starter resume as-is
-
-# Job board (discovery)
-python scripts/jobboard.py refresh
-python scripts/jobboard.py list --tier 1
-python scripts/jobboard.py next
-python scripts/jobboard.py queue <key>
-python scripts/jobboard.py autoqueue
-python scripts/jobboard.py serve
-python scripts/jobboard.py requests   # roles the user flagged for a tailored resume
-python scripts/jobboard.py analytics
-```
+| Path | Purpose |
+|---|---|
+| `scripts/board/` | Board engine: sources, filters, geo ranking, store, render, health |
+| `scripts/jobboard.py`, `scripts/jobops.py` | Board CLI, and intake/tracker/resume-check CLI |
+| `scripts/board_mcp.py` | MCP server exposing board search and status tools |
+| `tools/jd_fetcher/`, `tools/workday-assistant/` | JD fetcher, and review-first Workday autofill extension |
+| `docs/WEB_AGENT.md` | Running discovery from a hosted agent that cannot read your database |

@@ -395,7 +395,7 @@ def cmd_process(args) -> int:
                 print(f'No usable JD for {row["key"]}; leaving it queued for retry.', file=sys.stderr)
                 continue
         prompt = f"""Process job-board key {row['key']} end to end inside this workspace.
-Read AGENTS.md, DATA_CONTRACT.md, modes/evaluate.md, and modes/resume.md first.
+Read CLAUDE.md, modes/evaluate.md, and modes/resume.md first.
 Run `python scripts/jobboard.py brief {row['key']}` for the exact role and cached JD.
 Create the evidence-grounded fit report. Generate a tailored resume only when the evaluation recommends applying.
 Never invent facts, technologies, metrics, dates, GPA, or responsibilities. Never submit an application or message anyone.

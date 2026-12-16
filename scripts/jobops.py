@@ -19,10 +19,7 @@ JDS_DIR = ROOT / "jds"
 PIPELINE = ROOT / "data" / "pipeline.md"
 TRACKER = ROOT / "data" / "applications.md"
 REQUIRED = [
-    ROOT / "AGENTS.md",
     ROOT / "CLAUDE.md",
-    ROOT / "DATA_CONTRACT.md",
-    ROOT / "docs" / "MAINTENANCE.md",
     ROOT / "modes" / "resume.md",
     ROOT / "templates" / "resume.tex",
     ROOT / "scripts" / "resume_check.py",
