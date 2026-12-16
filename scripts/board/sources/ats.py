@@ -11,17 +11,19 @@ import html
 import json
 import re
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import urlparse
 
 from ..filters import keep_job
 from ..geo import best_place
-from ..store import DB_PATH, Job, link_id
+from ..store import DB_PATH, ROOT, Job, link_id
 from .career_sites import FETCHERS as CAREER_SITE_FETCHERS, load_companies
 
 UA = "codex-job-ops/1.0 (personal job monitor)"
@@ -105,7 +107,8 @@ def discover_boards(db_path=DB_PATH) -> dict[tuple[str, str, str], str]:
                     p for p in parts
                     if not re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", p, flags=re.I)
                 ]
-                if not clean:
+                # "/job/<place>/<title>" links have no site segment; "job" is not a site.
+                if not clean or clean[0].lower() in {"job", "details", "login", "apply"}:
                     continue
                 site = clean[0]
             token = "|".join((host, tenant, site))
@@ -210,14 +213,72 @@ def _ashby(token: str, company: str, region: str) -> list[Job]:
     return jobs
 
 
-def _workday(token: str, company: str, region: str) -> list[Job]:
+class Throttled(Exception):
+    """The vendor kept answering 429; its remaining boards wait for the next run."""
+
+
+class _Pacer:
+    """Process-wide pacing for one vendor. Workday throttles per IP across every
+    tenant, so parallel tenants must share one request budget."""
+
+    def __init__(self, gap: float, cooldowns=(30, 90), trip_after: int = 8):
+        self.gap, self.cooldowns, self.trip_after = gap, cooldowns, trip_after
+        self.reset()
+
+    def reset(self):
+        self.lock = threading.Lock()
+        self.next_at = 0.0
+        self.strikes = 0
+        self.tripped = False
+
+    def wait(self):
+        if self.tripped:
+            raise Throttled("throttled (429); skipped this run")
+        with self.lock:
+            now = time.monotonic()
+            at = max(now, self.next_at)
+            self.next_at = at + self.gap
+        time.sleep(max(0.0, at - now))
+
+    def ok(self):
+        self.strikes = 0
+
+    def refused(self):
+        with self.lock:
+            self.strikes += 1
+            if self.strikes >= self.trip_after:
+                self.tripped = True
+            pause = self.cooldowns[min(self.strikes, len(self.cooldowns)) - 1]
+            self.next_at = max(self.next_at, time.monotonic() + pause)
+
+
+WORKDAY_PACER = _Pacer(gap=0.35)
+
+
+def _workday_post(endpoint: str, payload: dict, pacer: _Pacer = WORKDAY_PACER):
+    for attempt in range(3):
+        pacer.wait()
+        try:
+            data = _post_json(endpoint, payload)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 or attempt == 2:
+                raise
+            pacer.refused()
+            continue
+        pacer.ok()
+        return data
+    raise AssertionError("unreachable")
+
+
+def _workday_search(token: str, company: str, region: str, text: str, cap: int = 300,
+                    facets: dict | None = None) -> list[Job]:
     host, tenant, site = token.split("|", 2)
     endpoint = f"https://{host}/wday/cxs/{urllib.parse.quote(tenant)}/{urllib.parse.quote(site)}/jobs"
     jobs: list[Job] = []
     offset = 0
-    while offset < 1000:
-        data = _post_json(endpoint, {
-            "appliedFacets": {}, "limit": 20, "offset": offset, "searchText": "intern",
+    while offset < cap:
+        data = _workday_post(endpoint, {
+            "appliedFacets": facets or {}, "limit": 20, "offset": offset, "searchText": text,
         })
         rows = data.get("jobPostings") or []
         if not rows:
@@ -241,11 +302,12 @@ def _workday(token: str, company: str, region: str) -> list[Job]:
     return jobs
 
 
-def _smartrecruiters(token: str, company: str, region: str) -> list[Job]:
+def _smartrecruiters_search(token: str, company: str, region: str, text: str,
+                            cap: int = 1000) -> list[Job]:
     jobs: list[Job] = []
     offset = 0
-    while offset < 1000:
-        query = urllib.parse.urlencode({"q": "intern", "limit": 100, "offset": offset})
+    while offset < cap:
+        query = urllib.parse.urlencode({"q": text, "limit": 100, "offset": offset})
         data = _json(f"https://api.smartrecruiters.com/v1/companies/{urllib.parse.quote(token)}/postings?{query}")
         rows = data.get("content") or []
         if not rows:
@@ -278,6 +340,92 @@ def _smartrecruiters(token: str, company: str, region: str) -> list[Job]:
     return jobs
 
 
+# Workday and SmartRecruiters only return what the search text matches; Greenhouse,
+# Lever and Ashby return whole boards. One search per recruiting lane; the extra lanes
+# are capped because these searches also match description text.
+SEARCH_TEXTS = (("intern", 1000), ("co-op", 200))
+# Workday pages 20 at a time and ranks by relevance; past 300 it is "internal"/"international" noise.
+WORKDAY_SEARCH_TEXTS = (("intern", 300), ("co-op", 100))
+
+
+def _searched(search, token: str, company: str, region: str, texts=SEARCH_TEXTS) -> list[Job]:
+    jobs: dict[str, Job] = {}
+    for text, cap in texts:
+        for job in search(token, company, region, text, cap):
+            jobs.setdefault(job.url, job)
+    return list(jobs.values())
+
+
+WORKDAY_FACETS_PATH = DB_PATH.parent / "workday_facets.json"
+WORKDAY_FACETS_TTL = 7 * 86400
+INTERN_FACET = re.compile(r"\b(intern(ship)?s?|co-?op|student|university|early career|summer)\b", re.I)
+_facet_lock = threading.Lock()
+_facet_cache: dict | None = None
+
+
+def _intern_facets(data: dict) -> dict[str, list[str]]:
+    """Filter values like "Intern" / "Co-op" / "Student" from a Workday response's facets."""
+    picked: dict[str, list[str]] = {}
+    counts: dict[str, int] = {}
+
+    def walk(facets):
+        for facet in facets or []:
+            param = facet.get("facetParameter") or ""
+            for value in facet.get("values") or []:
+                if value.get("values"):  # nested group (e.g. locations)
+                    walk([value])
+                    continue
+                if "location" in param.lower():
+                    continue
+                if value.get("id") and INTERN_FACET.search(value.get("descriptor") or ""):
+                    picked.setdefault(param, []).append(value["id"])
+                    counts[param] = counts.get(param, 0) + int(value.get("count") or 0)
+
+    walk(data.get("facets"))
+    if not picked:
+        return {}
+    # Different filters AND together; one filter's values OR. Use the single widest filter.
+    best = max(picked, key=lambda param: counts.get(param, 0))
+    return {best: picked[best]}
+
+
+def _facets_for(token: str, endpoint: str) -> dict[str, list[str]]:
+    """Cached per tenant for a week; {} means the site has no internship filter."""
+    global _facet_cache
+    with _facet_lock:
+        if _facet_cache is None:
+            try:
+                _facet_cache = json.loads(WORKDAY_FACETS_PATH.read_text())
+            except (OSError, ValueError):
+                _facet_cache = {}
+        hit = _facet_cache.get(token)
+    if hit and time.time() - hit.get("at", 0) < WORKDAY_FACETS_TTL:
+        return hit["facets"]
+    data = _workday_post(endpoint, {"appliedFacets": {}, "limit": 1, "offset": 0, "searchText": ""})
+    facets = _intern_facets(data)
+    with _facet_lock:
+        _facet_cache[token] = {"at": int(time.time()), "facets": facets}
+        try:
+            WORKDAY_FACETS_PATH.write_text(json.dumps(_facet_cache, indent=1, sort_keys=True))
+        except OSError:
+            pass
+    return facets
+
+
+def _workday(token: str, company: str, region: str) -> list[Job]:
+    host, tenant, site = token.split("|", 2)
+    endpoint = f"https://{host}/wday/cxs/{urllib.parse.quote(tenant)}/{urllib.parse.quote(site)}/jobs"
+    facets = _facets_for(token, endpoint)
+    if facets:
+        # Only the internship/co-op/student postings, every page of them: far fewer requests.
+        return _workday_search(token, company, region, "", cap=1000, facets=facets)
+    return _searched(_workday_search, token, company, region, WORKDAY_SEARCH_TEXTS)
+
+
+def _smartrecruiters(token: str, company: str, region: str) -> list[Job]:
+    return _searched(_smartrecruiters_search, token, company, region)
+
+
 FETCHERS = {
     "greenhouse": _greenhouse, "lever": _lever, "ashby": _ashby,
     "workday": _workday, "smartrecruiters": _smartrecruiters,
@@ -296,15 +444,55 @@ def _transient(exc: Exception) -> bool:
     return isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError, OSError))
 
 
+BOARDS_PATH = ROOT / "config" / "boards.json"
+
+
+def learned_boards(db_path=DB_PATH) -> dict[tuple[str, str, str], str]:
+    """Boards learned on the user's Mac: from posting URLs plus `discover-boards` probes."""
+    boards = discover_boards(db_path)
+    if db_path.exists():
+        from ..discover import found_boards
+
+        probe_conn = sqlite3.connect(db_path)
+        for key, company in found_boards(probe_conn).items():
+            boards.setdefault(key, company)
+        probe_conn.close()
+    return boards
+
+
+def export_boards(path: Path = BOARDS_PATH, db_path=DB_PATH) -> int:
+    """Commit-friendly copy of the learned boards, so a clone without the DB scans them too."""
+    rows = sorted(
+        ({"vendor": v, "region": r, "board": t, "company": c} for (v, r, t), c in learned_boards(db_path).items()),
+        key=lambda x: (x["vendor"], x["board"].lower()),
+    )
+    path.write_text(json.dumps({"generated": time.strftime("%Y-%m-%d"), "boards": rows}, indent=1) + "\n")
+    return len(rows)
+
+
+def committed_boards(path: Path = BOARDS_PATH) -> dict[tuple[str, str, str], str]:
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text())
+    return {(b["vendor"], b["region"], b["board"]): b["company"] for b in data.get("boards", [])}
+
+
 def _fetch_vendors(cfg, vendors: set[str], name: str) -> "object":
     from . import SourceResult
 
-    boards = discover_boards()
+    boards = learned_boards()
+    # The exported copy covers clones without the DB, and boards the DB has since lost.
+    for key, company in committed_boards().items():
+        boards.setdefault(key, company)
     # Companies listed by hand are watched even before any aggregator shows them.
     for entry in load_companies():
         region = "global" if entry["vendor"] in {"greenhouse", "lever", "ashby"} else "us"
         boards.setdefault((entry["vendor"], region, entry["board"]), entry["company"])
-    boards = {key: company for key, company in boards.items() if key[0] in vendors}
+    from .f500 import owned_boards
+
+    owned = owned_boards()  # Fortune 500 boards run in the f500 source, with health tracking
+    boards = {key: company for key, company in boards.items()
+              if key[0] in vendors and (key[0], key[2]) not in owned}
     seen: dict[str, Job] = {}
     errors = []
     successful_boards: set[tuple[str, str]] = set()
@@ -326,6 +514,7 @@ def _fetch_vendors(cfg, vendors: set[str], name: str) -> "object":
     workers = 8 if name == "career_pages" else 4
     with ThreadPoolExecutor(max_workers=workers) as executor:
         results = executor.map(fetch_one, items)
+        results = list(results)
         for vendor, token, rows, error in results:
             if error is not None:
                 errors.append(f"{vendor}:{token}: {error}")
@@ -336,10 +525,19 @@ def _fetch_vendors(cfg, vendors: set[str], name: str) -> "object":
             for job in rows:
                 if job.company and job.title and job.url and keep_job(job, cfg):
                     seen.setdefault(link_id(job.url), job)
+    from .. import health
+
+    outcomes = [health.Outcome(v, t, company, region, None if rows is None else len(rows), error)
+                for ((v, region, t), company), (_, _, rows, error) in zip(items, results)]
+    health.record(name, outcomes)
     ok = bool(seen) or not errors
+    throttled = sum(1 for e in errors if "throttled (429)" in e)
+    failed = [e for e in errors if "throttled (429)" not in e]
     note = f"{len(boards) - len(errors)}/{len(boards)} boards"
-    if errors:
-        note += f"; {len(errors)} failed; first: {errors[0][:120]}"
+    if throttled:
+        note += f"; {throttled} skipped (workday throttled)"
+    if failed:
+        note += f"; {len(failed)} failed; first: {failed[0][:120]}"
     return SourceResult(name, ok, list(seen.values()), fetched, note, successful_boards)
 
 
@@ -349,5 +547,6 @@ def fetch(cfg) -> "object":
 
 
 def fetch_career_pages(cfg) -> "object":
-    """Broader company career pages, intentionally scheduled only once daily."""
+    """Broader company career pages (Workday, SmartRecruiters, big-company sites)."""
+    WORKDAY_PACER.reset()
     return _fetch_vendors(cfg, {"workday", "smartrecruiters", *CAREER_SITE_FETCHERS}, "career_pages")

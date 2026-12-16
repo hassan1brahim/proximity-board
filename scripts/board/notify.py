@@ -43,6 +43,8 @@ def send(conn, max_tier: int = 3, limit: int = 8, dry_run: bool = False) -> dict
         return {"new": len(rows), "sent": 0, "keys": []}
 
     sent = 0
+    announced: list[str] = []
+    summarized = False
     if shutil.which("osascript"):
         # One summary notification, then the top few individually. A macOS
         # notification has no room for a list, and 40 separate banners is worse
@@ -55,6 +57,7 @@ def send(conn, max_tier: int = 3, limit: int = 8, dry_run: bool = False) -> dict
         )
         if _osascript("Job Board", f"{len(rows)} new internships", breakdown):
             sent += 1
+            summarized = True
         for row in top[:3]:
             stamp = row["date_posted"] or row["first_seen"]
             age_m = max(1, round((time.time() - stamp) / 60))
@@ -65,7 +68,12 @@ def send(conn, max_tier: int = 3, limit: int = 8, dry_run: bool = False) -> dict
                 message += " · resume queued"
             if _osascript(row["company"], subtitle, message):
                 sent += 1
+                announced.append(row["key"])
 
-    keys = [row["key"] for row in rows]
-    mark_notified(conn, keys)
-    return {"new": len(rows), "sent": sent, "keys": keys}
+    # A delivered summary banner counts every row. Keeping unnamed rows pending
+    # would grow the backlog by ~150/day and repeat an ever-larger count hourly.
+    # If nothing was delivered, everything stays pending for the next run.
+    if summarized:
+        announced = [row["key"] for row in rows]
+    mark_notified(conn, announced)
+    return {"new": len(rows), "sent": sent, "keys": announced}

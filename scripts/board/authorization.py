@@ -39,3 +39,4 @@ def compatibility(job_sponsorship: str | None, description: str | None) -> tuple
     if needs_sponsorship and refuses:
         return False, "Sponsorship requirements appear incompatible"
     return True, None
+

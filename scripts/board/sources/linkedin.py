@@ -4,9 +4,10 @@ The guest endpoint serves job cards as HTML without a login, 10 per page. It
 rate limits with 429s, so requests are spaced out and a 429 backs off and retries.
 
 Two modes. `fast` (hourly) sweeps broad intern/internship/co-op searches posted in
-the last 24 hours, newest first. `deep` (daily) adds role-specific searches over the
-last week WITHOUT LinkedIn's internship filter, because many internships are filed as
-"Entry level"; `keep_job` then admits only titles that are real internships.
+the last 24 hours, newest first, plus a few new-grad and Fall co-op searches. `deep`
+(daily) adds role-specific searches over the last week WITHOUT LinkedIn's internship
+filter, because many internships are filed as "Entry level"; `keep_job` then admits
+only internships, co-ops and early-career full-time roles in the recruiting cycles.
 """
 
 from __future__ import annotations
@@ -33,12 +34,15 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML,
 # Searched in order; earlier geographies matter more, matching board ranking.
 GEOS = list(board_config()["linkedin_geos"])
 BROAD_KEYWORDS = ["intern", "internship", "co-op"]
+# Searched without the internship facet: new-grad roles are filed as "Entry level".
+EARLY_CAREER_KEYWORDS = ["fall 2027 co-op"]
 ROLE_KEYWORDS = [
     "software engineer intern", "software engineering internship", "software developer intern",
     "backend engineer intern", "frontend engineer intern", "full stack intern",
     "machine learning intern", "AI engineer intern", "data science intern",
     "data engineer intern", "cloud engineer intern", "cybersecurity intern",
     "quantitative developer intern", "software engineer co-op", "summer 2027 intern",
+    "fall 2027 intern",
 ]
 PAGE_SIZE = 10
 
@@ -55,6 +59,7 @@ def plan(mode: str) -> list[Query]:
     """Searches for one run. Broad internship-filtered sweeps always run; deep adds role terms."""
     window = "r86400" if mode == "fast" else "r604800"
     queries = [Query(k, g, True, window) for g in GEOS for k in BROAD_KEYWORDS]
+    queries += [Query(k, g, False, window) for g in GEOS for k in EARLY_CAREER_KEYWORDS]
     if mode == "deep":
         queries += [Query(k, g, False, window) for g in GEOS for k in ROLE_KEYWORDS]
     return queries

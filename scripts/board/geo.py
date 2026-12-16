@@ -166,6 +166,7 @@ CITY_COORDS = {
     ("white plains", "NY"): (41.03, -73.76),
     ("rochester", "NY"): (43.16, -77.61),
     ("buffalo", "NY"): (42.89, -78.88),
+    ("poughkeepsie", "NY"): (41.7004, -73.9210),
     ("boston", "MA"): (42.36, -71.06),
     ("cambridge", "MA"): (42.37, -71.11),
     ("washington", "DC"): (38.90, -77.03),
@@ -329,6 +330,16 @@ def parse_location(raw: str) -> Place:
             alias = CITY_ALIASES.get(flat)
             if alias:
                 city, state = alias
+    if not state and len(parts) >= 2 and parts[-1].lower().strip(".") in US_WORDS:
+        # 'Armonk, United States' (IBM): state from the city table, else just "somewhere in the US".
+        city = parts[0]
+        states = {s for (c, s) in CITY_COORDS if c == city.lower()}
+        if len(states) == 1:
+            state = states.pop()
+        else:
+            label = None if city.lower().startswith("multiple") else city
+            return Place(raw, label, None, "United States", remote,
+                         TIER_REMOTE_US if remote else TIER_US, None)
 
     if not state:
         tier = TIER_REMOTE_US if remote else TIER_UNKNOWN

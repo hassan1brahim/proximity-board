@@ -1,4 +1,4 @@
-"""vanshb03 community internship mirror.
+"""vanshb03 community internship and new-grad mirrors.
 
 An independently maintained list with the same JSON shape as Simplify but a
 different contributor pool, so it surfaces roles Simplify has not picked up.
@@ -10,7 +10,7 @@ from __future__ import annotations
 from ..filters import keep_job
 from ..geo import best_place
 from ..store import Job, link_id
-from .simplify import _get_json
+from .simplify import _get_json, bachelors_ok
 
 # Summer2026-Internships was RENAMED to Summer2027-Internships, and GitHub
 # redirects the old raw URL to the new repo. Listing both fetched the identical
@@ -18,16 +18,27 @@ from .simplify import _get_json
 REPOS = [
     "vanshb03/Summer2027-Internships",
 ]
+NEW_GRAD_REPOS = [
+    "vanshb03/New-Grad-2027",
+]
 PATH = ".github/scripts/listings.json"
 
 
 def fetch(cfg) -> "object":
+    return _fetch(cfg, "vansh", REPOS)
+
+
+def fetch_new_grad(cfg) -> "object":
+    return _fetch(cfg, "vansh_newgrad", NEW_GRAD_REPOS)
+
+
+def _fetch(cfg, name: str, repos: list[str]) -> "object":
     from . import SourceResult
 
     seen: dict[str, Job] = {}
     fetched = 0
     errors = []
-    for repo in REPOS:
+    for repo in repos:
         url = f"https://raw.githubusercontent.com/{repo}/dev/{PATH}"
         try:
             rows = _get_json(url)
@@ -36,13 +47,13 @@ def fetch(cfg) -> "object":
             continue
         fetched += len(rows)
         for raw in rows:
-            if not raw.get("active") or not raw.get("is_visible", True):
+            if not raw.get("active") or not raw.get("is_visible", True) or not bachelors_ok(raw):
                 continue
             locations = raw.get("locations") or []
             place = best_place(locations)
             season = raw.get("season")
             job = Job(
-                source="vansh",
+                source=name,
                 company=raw.get("company_name") or "",
                 title=raw.get("title") or "",
                 url=raw.get("url") or "",
@@ -59,8 +70,8 @@ def fetch(cfg) -> "object":
                 seen.setdefault(link_id(job.url), job)
 
     if not seen and errors:
-        return SourceResult("vansh", False, [], fetched, "; ".join(errors))
-    note = f"{len(REPOS) - len(errors)}/{len(REPOS)} repos"
+        return SourceResult(name, False, [], fetched, "; ".join(errors))
+    note = f"{len(repos) - len(errors)}/{len(repos)} repos"
     if errors:
         note += f"; errors: {'; '.join(errors)}"
-    return SourceResult("vansh", True, list(seen.values()), fetched, note)
+    return SourceResult(name, True, list(seen.values()), fetched, note)
