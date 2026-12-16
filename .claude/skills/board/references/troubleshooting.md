@@ -17,4 +17,4 @@ Common surprises and their fixes.
 
 ## See also
 
-[Using the board](../SKILL.md) · [Automation](automation.md) · [Maintenance](../../../../docs/MAINTENANCE.md)
+[Using the board](../SKILL.md) · [Automation](automation.md)

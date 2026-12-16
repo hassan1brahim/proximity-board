@@ -22,7 +22,7 @@ You need Python 3 and Git. Resume validation also needs `tectonic`, `pdfinfo` an
 
 ## Skills
 
-Everything an agent needs to run this repo lives in `.claude/skills/`. Codex reads the same routing from `AGENTS.md`.
+Everything an agent needs lives in `.claude/skills/`, routed from `CLAUDE.md`. Codex users: tell your agent to read `CLAUDE.md`.
 
 | Skill | Use it to |
 |---|---|
@@ -35,9 +35,6 @@ Everything an agent needs to run this repo lives in `.claude/skills/`. Codex rea
 
 Git tracks code and blank examples only. Your profile, resumes, application history, job descriptions, reports and databases are ignored. Do not remove those ignore rules unless you intend to publish private career data.
 
-## Learn more
+## More
 
-- [`docs/architecture.md`](docs/architecture.md): layout and how the board engine fits together
-- [`docs/WEB_AGENT.md`](docs/WEB_AGENT.md): running discovery from a hosted agent that cannot read your database
-- [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md): weekly review and data audit
-- [`DATA_CONTRACT.md`](DATA_CONTRACT.md): which files are yours and which are the system's
+[`docs/WEB_AGENT.md`](docs/WEB_AGENT.md) covers running discovery from a hosted agent that cannot read your database.

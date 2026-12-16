@@ -1,6 +1,6 @@
 # Configuration
 
-Everything personal lives in a small set of files that Git ignores. Tracked `.example` files show the expected shape. See [Architecture](../../../../docs/architecture.md) for the user layer versus system layer.
+Everything personal lives in a small set of files that Git ignores. Tracked `.example` files show the expected shape. 
 
 ## Files at a glance
 
