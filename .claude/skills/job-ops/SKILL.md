@@ -12,7 +12,9 @@ Read `AGENTS.md`, `DATA_CONTRACT.md`, and `CLAUDE.md`.
 
 Then route:
 
-- Find/discover/board request → `modes/board.md`
+- Find/discover/board request → the `board` skill (and `modes/board.md`)
+- New to the repo or `doctor` fails → the `setup` skill
+- `/apply-run` → the `apply-run` skill
 - Empty/status/tracker request → `modes/tracker.md`
 - URL or JD text → `modes/evaluate.md`
 - Resume tailoring or generation → `modes/resume.md`
