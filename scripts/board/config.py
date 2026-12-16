@@ -15,6 +15,7 @@ DEFAULTS = {
     "secondary_state": "",
     "secondary_label": "Secondary area",
     "linkedin_geos": ["United States"],
+    "jobspy_locations": [],
 }
 
 
