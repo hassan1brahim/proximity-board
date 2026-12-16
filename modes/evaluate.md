@@ -28,7 +28,7 @@ Create a report with:
 
 1. **Role Summary**: company, title, location, seniority, remote/onsite, internship/full-time.
 2. **Score**: `0.0-5.0`, with one-line recommendation.
-3. **Match Table**: JD requirement, user evidence, strength, gap.
+3. **Match Table**: JD requirement, the user evidence, strength, gap.
 4. **Keyword Evidence Matrix**: the 6-12 highest-value JD phrases the user can prove, each mapped to a
    concrete fact in `profile/master.md`; list every unsupported requirement as a gap.
 5. **Resume Tailoring Plan**: experiences/projects to emphasize, proof points to use, and material to

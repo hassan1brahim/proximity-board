@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import re
 import shutil
 import subprocess
@@ -27,6 +28,23 @@ SKILLS_HEADING_RE = re.compile(r"\btechnical skills\b|\bskills\b", re.IGNORECASE
 PAGE_RE = re.compile(r"^Pages:\s+(\d+)\s*$", re.MULTILINE)
 PAGE_BOX_RE = re.compile(r'<page\s+width="([\d.]+)"\s+height="([\d.]+)">')
 WORD_BOX_RE = re.compile(r'<word\s+[^>]*yMax="([\d.]+)"[^>]*>')
+WORD_FULL_RE = re.compile(
+    r'<word\s+xMin="([\d.]+)"\s+yMin="([\d.]+)"\s+xMax="([\d.]+)"\s+yMax="[\d.]+">([^<]*)</word>'
+)
+# Reviewer feedback: one full line per bullet.
+MIN_BULLET_WIDTH = 0.80
+# Niche names a recruiter can't read; describe the category instead (modes/resume.md).
+BANNED_JARGON = (
+    "distilbert", "tf-idf", "tfidf", "hdbscan", "efficientnet", "knn", "k-nn", "sentence transformer",
+    "quota guard", "guarded pipeline", "jsonb", "ndjson", "dead tuples",
+)
+# Raw internal counts and before/after pairs; use a percentage or people served instead.
+RAW_COUNT_RES = (
+    re.compile(r"\b\d[\d,]*\s+(?:tools?|tests?|test files?|test suites?|suites?|commits?|prs?|pull requests?|"
+               r"database models?|migrations?|files?)\b", re.IGNORECASE),
+    re.compile(r"\b\d[\d,]*\s+of\s+\d[\d,]*\b", re.IGNORECASE),
+    re.compile(r"\bfrom\s+\$?\d[\d,.]*\S*\s+to\s+\$?\d", re.IGNORECASE),
+)
 
 
 @dataclass(frozen=True)
@@ -99,11 +117,70 @@ def lint_source(source: str) -> list[str]:
         if label in lowered:
             errors.append(f"remove the '{label}' line; JD phrases belong in bullets, not a pasted list")
     for line in ITEM_LINE_RE.findall(body):
+        plain = BOLD_RE.sub(r"\1", line).replace("\\%", "%").replace("\\$", "$")
+        for term in BANNED_JARGON:
+            if re.search(rf"(?<![\w-]){re.escape(term)}(?![\w-])", plain, re.IGNORECASE):
+                errors.append(f"'{term}' is niche jargon; describe the category instead (modes/resume.md)")
+        for pattern in RAW_COUNT_RES:
+            match = pattern.search(plain)
+            if match:
+                errors.append(f"'{match.group(0)}' is a raw count or before/after pair; use a percentage or people served")
         for bolded in BOLD_RE.findall(line):
             if not re.search(r"\d|\bzero\b", bolded, re.IGNORECASE):
                 errors.append(
                     f"bold only measured results in bullets; '{bolded}' has no figure"
                 )
+    return errors
+
+
+CANONICAL_SKILLS = Path(__file__).resolve().parents[1] / "profile" / "technical-skills.tex"
+
+
+def _skills_lines(source: str) -> list[str]:
+    """Non-comment lines from the Technical Skills heading to the end of the document."""
+    lines = [line.strip() for line in source.splitlines() if line.strip() and not line.lstrip().startswith("%")]
+    start = next((i for i, line in enumerate(lines) if line.startswith(r"\section{Technical Skills}")), None)
+    if start is None:
+        return []
+    return [line for line in lines[start:] if line != r"\end{document}"]
+
+
+def skills_block_errors(source: str, canonical: str) -> list[str]:
+    """The Skills section is hardcoded: it must match profile/technical-skills.tex exactly."""
+    if _skills_lines(source) != _skills_lines(canonical):
+        return ["Technical Skills must be pasted verbatim from profile/technical-skills.tex; do not tailor it"]
+    return []
+
+
+def bullet_layout_errors(bbox: str, page_width: float) -> list[str]:
+    """Every bullet is one rendered line that uses at least MIN_BULLET_WIDTH of it."""
+    words = [
+        (float(x0), float(y0), float(x1), html.unescape(text))
+        for x0, y0, x1, text in WORD_FULL_RE.findall(bbox)
+    ]
+    if not words:
+        return []
+    lines: list[list[tuple[float, float, float, str]]] = []
+    for word in sorted(words, key=lambda w: (w[1], w[0])):
+        if lines and abs(lines[-1][0][1] - word[1]) < 3:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    texts = [" ".join(w[3] for w in sorted(line)) for line in lines]
+    start = next((i for i, t in enumerate(texts) if t.strip() == "Education"), 0)
+    end = next((i for i, t in enumerate(texts) if t.strip() == "Technical Skills"), len(lines))
+    left = min(w[0] for w in words)
+    right = page_width - left
+    errors: list[str] = []
+    for line, text in zip(lines[start + 1:end], texts[start + 1:end]):
+        line = sorted(line)
+        if line[0][3] == "•" and len(line) > 1:
+            text_start = line[1][0]
+            ratio = (line[-1][2] - text_start) / (right - text_start)
+            if ratio < MIN_BULLET_WIDTH:
+                errors.append(f"bullet fills only {ratio:.0%} of its line: '{text[2:60]}...'")
+        elif line[0][0] > left + 8:
+            errors.append(f"bullet wraps onto a second line: '...{text[:50]}'")
     return errors
 
 
@@ -164,6 +241,8 @@ def validate_resume(
     pairs = parse_keywords(source)
     keywords = tuple(phrase for phrase, _ in pairs)
     lint_errors = lint_source(source)
+    if CANONICAL_SKILLS.is_file():
+        lint_errors += skills_block_errors(source, CANONICAL_SKILLS.read_text(encoding="utf-8"))
     if lint_errors:
         raise ResumeCheckError("; ".join(lint_errors))
     pdf_path = (output_pdf or tex_path.with_suffix(".pdf")).resolve()
@@ -212,7 +291,7 @@ def validate_resume(
     page_height = float(page_box.group(2))
     fill_ratio = max(word_boxes) / page_height
 
-    errors: list[str] = []
+    errors: list[str] = bullet_layout_errors(bbox, float(page_box.group(1)))
     if pages != 1:
         errors.append(f"expected exactly 1 page, found {pages}")
     if fill_ratio < min_fill:
