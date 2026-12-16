@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""List fresh, unapplied internships from every ATS board known to codex-job-ops. Read-only."""
+"""List fresh, unapplied internships from every ATS board known to the board. Read-only. Run: python3 -I .claude/skills/apply-run/scout.py"""
 import sqlite3,re,json,html,os,urllib.request,datetime as dt,concurrent.futures as cf
-home=os.path.expanduser('~/PycharmProjects/codex-job-ops/data/')
+ROOT=os.path.abspath(os.path.join(os.path.dirname(__file__),'..','..','..'))
+home=os.path.join(ROOT,'data')+os.sep
 db=sqlite3.connect(f'file:{home}board.db?mode=ro',uri=True)
+# Places to rank first come from config/board.json (primary and secondary state labels).
+try: _cfg=json.load(open(os.path.join(ROOT,'config','board.json')))
+except Exception: _cfg={}
+NEAR=r'|'.join(re.escape(x) for x in [_cfg.get('primary_state'),_cfg.get('primary_label'),_cfg.get('secondary_state'),_cfg.get('secondary_label')] if x) or r'(?!)'
 norm=lambda s:re.sub(r'[^a-z0-9]','',s.lower())
 
 slugs=set()
@@ -60,12 +65,12 @@ for k,s,i,t,l,d in jobs:
     c=norm(s); same=[tt for cc,tt in done if cc and (cc.startswith(c[:7]) or c.startswith(cc[:7]))]
     if norm(t) in same: continue
     url={'gh':f'https://job-boards.greenhouse.io/embed/job_app?for={s}&token={i}','lv':f'https://jobs.lever.co/{s}/{i}/apply','ab':f'https://jobs.ashbyhq.com/{s}/{i}/application'}[k]
-    out.append(dict(hours=round(age),ats=k,slug=s,id=i,title=t,loc=l or '',url=url,same_company=bool(same),near=bool(re.search(r'NJ|New Jersey|New York|NYC|Jersey City',l or ''))))
-# today first, then NJ/NY, then newest
+    out.append(dict(hours=round(age),ats=k,slug=s,id=i,title=t,loc=l or '',url=url,same_company=bool(same),near=bool(re.search(NEAR,l or ''))))
+# today first, then nearby, then newest
 out.sort(key=lambda r:(r['hours']>24,not r['near'],r['hours']))
 with cf.ThreadPoolExecutor(12) as ex: out=list(ex.map(screen,out))
-dest=os.path.expanduser('~/PycharmProjects/codex-job-ops/tmp/apply-queue.json'); os.makedirs(os.path.dirname(dest),exist_ok=True)
+dest=os.path.join(ROOT,'tmp','apply-queue.json'); os.makedirs(os.path.dirname(dest),exist_ok=True)
 json.dump(out,open(dest,'w'),indent=1)
 print(len(slugs),'boards,',len(out),'candidates ->',dest)
 for r in out[:80]:
-    print(f"{r['hours']/24:4.1f}d {'NJ/NY' if r['near'] else '     '} {r['slug'][:18]:18} {r['title'][:46]:46} {'SAMECO ' if r['same_company'] else ''}{','.join(r['flags'])} {r['grad'][:40]}")
+    print(f"{r['hours']/24:4.1f}d {'NEAR ' if r['near'] else '     '} {r['slug'][:18]:18} {r['title'][:46]:46} {'SAMECO ' if r['same_company'] else ''}{','.join(r['flags'])} {r['grad'][:40]}")

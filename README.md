@@ -1,159 +1,43 @@
 # Proximity Board
 
-A private-by-default job-search workspace for Codex or Claude Code. It ranks early-career roles by how close they are to you, then helps you tailor resumes and track every application. It includes:
+A private-by-default job-search workspace for Codex or Claude Code. It finds early-career SWE, AI and data roles, ranks them by how close they are to you, then helps you tailor resumes and track every application. It never submits an application on its own.
 
-- a locally hosted job board at `http://localhost:8765`, ranked by distance from your home point;
-- job discovery from public feeds, direct ATS pages, Fortune 500 career sites, and curated internship lists;
-- a board health ledger that flags dead or blocked sources;
-- an MCP server (`scripts/board_mcp.py`) so an agent can search the board and record statuses;
-- a persistent SQLite workflow tracker;
-- job-description fetching and evaluation playbooks;
-- evidence-grounded, one-page LaTeX resume generation and validation;
-- application status, reminders, and analytics;
-- playbooks for covers, interviews, outreach, research, inbox sync and upskilling (`modes/`);
-- optional macOS scheduling, including a recheck job that retires dead postings.
+- **Board:** a local site at `http://localhost:8765`, ranked by distance from your home point, fed by public job feeds, company career pages, Fortune 500 sites and curated lists.
+- **Resumes:** evidence-grounded, one-page LaTeX resumes, validated before you use them.
+- **Tracking:** a SQLite workflow tracker with statuses, reminders and analytics.
+- **Agent tools:** playbooks in `modes/`, skills in `.claude/skills/`, and an MCP server so an agent can search the board.
 
-It does **not** auto-submit applications. The workflow stops at a reviewable resume and application link.
+## Quick start
 
-## Privacy model
-
-The repository tracks the application code and blank examples. Your real profile, application history, job descriptions, reports, databases, and generated resumes are ignored by Git.
-
-Do not remove those ignore rules unless you intentionally want private career data in a remote repository.
-
-## First-time setup
-
-Clone the repository, then create your private local files from the examples:
+Ask your agent: **"Set this up for me."** It follows the `setup` skill. To do it by hand:
 
 ```bash
-cp config/profile.example.yml config/profile.yml
-cp config/board.example.json config/board.json
-cp cv.example.md cv.md
-cp profile/master.example.md profile/master.md
-cp profile/resume-variants.example.md profile/resume-variants.md
-cp data/applications.example.md data/applications.md
-cp data/pipeline.example.md data/pipeline.md
-cp data/reminders.example.md data/reminders.md
-```
-
-Fill in the files described below, then verify the workspace:
-
-```bash
+cp config/board.example.json config/board.json   # then copy the other .example files (see the setup skill)
 python scripts/jobops.py doctor
-python -m unittest discover -s tests
-```
-
-Resume validation requires `tectonic`, `pdfinfo`, and `pdftotext` on your PATH.
-
-## Personal details to add
-
-### `config/profile.yml`
-
-Add only facts you are comfortable storing on your own computer:
-
-- full name, professional email, phone number, city/state, and timezone;
-- LinkedIn, GitHub, portfolio, and personal-site URLs;
-- target roles, industries, locations, seniority, and preferred company types;
-- work authorization and whether sponsorship is needed;
-- graduation date, degree status, availability, relocation preferences, and onsite policy;
-- optional compensation expectations, notice period, and deal-breakers.
-
-Do not guess legal or demographic information. Keep disability, race, gender, veteran status, and other voluntary self-identification answers out of the profile unless you deliberately want them stored.
-
-### `cv.md`
-
-Add the canonical resume facts:
-
-- education, dates, GPA only if you want it used;
-- employment and volunteer experience;
-- projects, technologies, and links;
-- verified metrics and outcomes;
-- awards, certifications, publications, or leadership.
-
-### `profile/master.md`
-
-This is the detailed evidence bank. Add more context than fits on a resume:
-
-- what you personally built, fixed, tested, or owned;
-- team size, users, scale, latency, cost, accuracy, or adoption metrics;
-- architecture and technology choices;
-- difficult bugs, tradeoffs, failures, and lessons;
-- stakeholder collaboration and customer outcomes;
-- facts that must never be exaggerated or inferred.
-
-### `profile/resume-variants.md`
-
-Record ordering rules and role-specific emphasis, such as which experience must always appear, what can be omitted, and which projects best support backend, frontend, data, AI, or systems roles.
-
-### `config/board.json`
-
-Set your home coordinates, primary/secondary state codes, display labels, and LinkedIn search queries. Coordinates are used only for local distance ranking.
-
-### Recruiting cycles
-
-`scripts/board/filters.py` decides which postings count as in scope (`TARGET_CYCLES`, currently Summer 2027 and Fall 2027 internships and co-ops). Edit those constants to match your own graduation timeline.
-
-### `profile/technical-skills.tex` (optional)
-
-Copy `profile/technical-skills.example.tex` if you want `check-resume` to require one hardcoded Technical Skills block on every resume. The real file is ignored by Git.
-
-## Use the local tracker and board
-
-```bash
 python scripts/jobboard.py refresh
-python scripts/jobboard.py describe --limit 25
-python scripts/jobboard.py render
-python scripts/jobboard.py serve
+python scripts/jobboard.py serve                 # open http://localhost:8765
 ```
 
-Then open `http://localhost:8765`. The SQLite database is created locally at `data/board.db` and is ignored by Git.
+You need Python 3 and Git. Resume validation also needs `tectonic`, `pdfinfo` and `pdftotext`.
 
-Useful commands:
+## Skills
 
-```bash
-python scripts/jobboard.py list --tier 1
-python scripts/jobboard.py requests
-python scripts/jobboard.py analytics
-python scripts/jobboard.py sync-resumes
-python scripts/jobops.py add-url "https://example.com/job"
-python scripts/jobops.py fetch "https://example.com/job"
-python scripts/jobops.py tracker
-python scripts/jobops.py check-resume output/Your_Name_Role_Resume.tex
-```
+Everything an agent needs to run this repo lives in `.claude/skills/`. Codex reads the same routing from `AGENTS.md`.
 
-Validated `READY_TO_APPLY` PDFs can be mirrored to `~/Downloads/resumes`. Marking a role `APPLIED` removes only the managed upload copy; the local workflow record remains.
-
-## Optional macOS automation
-
-The installer derives the repository path and current macOS username automatically:
-
-```bash
-bash scripts/install-jobboard-schedule.sh
-```
-
-It installs the local board server plus hourly and twice-daily refresh jobs. Review the scripts and limits before enabling automation.
-
-## Repository layout
-
-| Path | Purpose |
+| Skill | Use it to |
 |---|---|
-| `AGENTS.md`, `CLAUDE.md` | Agent routing and safety rules |
-| `DATA_CONTRACT.md` | Private user layer versus reusable system layer |
-| `config/*.example.*` | Safe configuration templates |
-| `profile/*.example.md` | Evidence-bank templates |
-| `data/*.example.md` | Empty tracking templates |
-| `scripts/jobboard.py` | Discovery, tracking, local server, and analytics CLI |
-| `scripts/jobops.py` | Intake, fetching, tracker, and resume validation CLI |
-| `modes/` | Evaluation, resume, application, tracking, cover, interview, outreach, research, inbox and upskill playbooks |
-| `scripts/board/` | Sources (ATS, career pages, Fortune 500, Simplify, JobSpy, Wellfound, WeWorkRemotely), filters, geo ranking, health ledger |
-| `scripts/board_mcp.py` | MCP server exposing board search and status tools |
-| `docs/WEB_AGENT.md` | How to run discovery from a hosted agent that cannot read your local database |
-| `templates/resume.tex` | ATS-readable LaTeX starting point |
-| `tools/jd_fetcher/` | Deterministic job-description fetcher |
+| `setup` | Create your private files, configure the board, and run it the first time |
+| `board` | Find and rank roles, queue them, track status, tune filters, fix sources |
+| `job-ops` | Evaluate a role, tailor a resume, process the pipeline, track applications |
+| `apply-run` | Batch-apply through your own browser, with you approving anything that needs your words |
 
-## Safety boundaries
+## Privacy
 
-- Never fabricate resume claims or metrics.
-- Never submit an application or send a message without explicit approval.
-- Treat work authorization, graduation dates, compensation, and demographic answers as user-provided facts only.
-- Keep real files matched by `.gitignore` out of commits and remote repositories.
+Git tracks code and blank examples only. Your profile, resumes, application history, job descriptions, reports and databases are ignored. Do not remove those ignore rules unless you intend to publish private career data.
+
+## Learn more
+
+- [`docs/architecture.md`](docs/architecture.md): layout and how the board engine fits together
+- [`docs/WEB_AGENT.md`](docs/WEB_AGENT.md): running discovery from a hosted agent that cannot read your database
+- [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md): weekly review and data audit
+- [`DATA_CONTRACT.md`](DATA_CONTRACT.md): which files are yours and which are the system's
