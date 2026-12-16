@@ -43,7 +43,7 @@ System-owned files can be edited when improving the workspace:
 
 ## Skills
 
-Procedures live in `.claude/skills/<name>/SKILL.md`. `.agents/skills` is a symlink to the same folder, so Codex and Claude Code read one copy.
+Procedures live in `.claude/skills/<name>/SKILL.md`. Claude Code loads them by name; Codex should open the file directly.
 
 | User intent | Skill |
 |---|---|
